@@ -1,0 +1,210 @@
+(() => {
+  'use strict';
+  const cache = new Map();
+  const embedded = new Map();
+  const queue = [];
+  let running = 0;
+  let embeddedNode;
+  const kindOf = value => ({answer:'answer',article:'article',post:'article',pin:'pin',zvideo:'zvideo',question:'question'}[String(value || '').toLowerCase()] || '');
+  const text = html => new DOMParser().parseFromString(String(html || ''),'text/html').body.textContent.trim();
+  const paid = item => !!(item?.paid_info || item?.paidInfo || item?.is_paid === true || item?.isPaid === true || item?.answer_type === 'paid' || item?.answerType === 'paid');
+
+  function contentOf(item) {
+    if (typeof item?.content_html === 'string') return item.content_html;
+    if (typeof item?.content === 'string') return item.content;
+    if (typeof item?.detail === 'string') return item.detail;
+    return '';
+  }
+  function readEmbedded() {
+    const node = document.querySelector('#js-initialData');
+    if (!node || embeddedNode === node.textContent) return;
+    embeddedNode = node.textContent;
+    try {
+      const data = JSON.parse(node.textContent);
+      const entities = data.initialState?.entities || data.entities || {};
+      for (const [plural,kind] of [['answers','answer'],['articles','article'],['pins','pin'],['questions','question']]) {
+        for (const [id,item] of Object.entries(entities[plural] || {})) if (item) embedded.set(`${kind}:${id}`,item);
+      }
+      const stack = [data.initialState?.topstory, data.initialState?.search];
+      while (stack.length) {
+        const item = stack.pop();
+        if (!item || typeof item !== 'object') continue;
+        const kind = kindOf(item.type);
+        if (kind && item.id && (typeof item.id !== 'number' || Number.isSafeInteger(item.id))) {
+          const key = `${kind}:${item.id}`;
+          const previous = embedded.get(key);
+          if (!previous || contentOf(item).length > contentOf(previous).length) embedded.set(key,item);
+        }
+        for (const child of Object.values(item)) if (child && typeof child === 'object') stack.push(child);
+      }
+    } catch { /* The script can be delivered incrementally. */ }
+  }
+  function numericID(raw, name, value) {
+    if (typeof value === 'number' && !Number.isSafeInteger(value)) return raw.match(new RegExp(`"${name}"\\s*:\\s*(\\d+)`))?.[1] || '';
+    return /^\d+$/.test(String(value || '')) ? String(value) : '';
+  }
+  function identity(card) {
+    let id='',kind='',question='';
+    const nodes=[];
+    for (let node=card,depth=0;node && depth<4;node=node.parentElement,depth++) nodes.push(node);
+    nodes.push(...card.querySelectorAll('[data-zop], [data-za-extra-module]'));
+    for (const node of nodes) {
+      if (node.closest('.CommentItem, .CommentV2, .zd-comments-scope')) continue;
+      const raw=node.getAttribute('data-zop');
+      if (raw) try {
+        const item=JSON.parse(raw); const type=kindOf(item.type);
+        const token=numericID(raw,'itemId',item.itemId);
+        if (type && token) {id=token;kind=type;break;}
+      } catch { /* Not every tracking field describes a content item. */ }
+      const extra=node.getAttribute('data-za-extra-module');
+      if (extra) try {
+        const item=JSON.parse(extra).card?.content;
+        const type=kindOf(item?.type),token=numericID(extra,'token',item?.token);
+        if(type && token) {id=token;kind=type;break;}
+      } catch { /* Ignore unrelated tracking data. */ }
+    }
+    let detail='';
+    for (const anchor of card.querySelectorAll('a[href], [itemprop="url"][content]')) {
+      if (anchor.closest('.RichText, .ztext, .CommentItem, .CommentV2')) continue;
+      try {
+        const url=new URL(anchor.href || anchor.getAttribute('content'),location.href);
+        if(!['www.zhihu.com','zhihu.com','zhuanlan.zhihu.com','localhost','127.0.0.1'].includes(url.hostname))continue;
+        const answer=url.pathname.match(/^\/question\/(\d+)\/answer\/(\d+)/);
+        const article=url.hostname==='zhuanlan.zhihu.com' && url.pathname.match(/^\/p\/(\d+)/);
+        const pin=url.pathname.match(/^\/pin\/(\d+)/);
+        const video=url.pathname.match(/^\/zvideo\/(\d+)/);
+        if(answer && (!id || id===answer[2])) {id=answer[2];kind='answer';question=answer[1];detail=url.href;break;}
+        if(article && (!id || id===article[1])) {id=article[1];kind='article';detail=url.href;break;}
+        if(pin && (!id || id===pin[1])) {id=pin[1];kind='pin';detail=url.href;break;}
+        if(video && (!id || id===video[1])) {id=video[1];kind='zvideo';detail=url.href;break;}
+      } catch { /* Ignore JavaScript and malformed links. */ }
+    }
+    if (!id && card.matches('.Post-Main')) {
+      const found=location.pathname.match(/^\/p\/(\d+)/);
+      if(found) {id=found[1];kind='article';detail=location.href;}
+    }
+    if (!question) question=card.querySelector('.ContentItem-title a')?.pathname.match(/^\/question\/(\d+)/)?.[1] || '';
+    if(kind==='answer' && !detail && question) detail=new URL(`/question/${question}/answer/${id}`,'https://www.zhihu.com').href;
+    if(kind==='article' && !detail) detail=`https://zhuanlan.zhihu.com/p/${id}`;
+    return {id,kind,question,detail,key:kind && id ? `${kind}:${id}` : ''};
+  }
+  function normalize(item, ref, source) {
+    const html=contentOf(item);
+    let titleImage=null;
+    const titleSource=ref.kind==='article'?(item.title_image||item.titleImage):null;
+    if(typeof titleSource==='string')try {
+      const url=new URL(titleSource);
+      if(/^https?:$/.test(url.protocol))titleImage={url:url.href,label:typeof item.title==='string'?item.title.trim():''};
+    }catch{}
+    return {html,plain:text(html),author:item.author || {},created:item.created_time || item.createdTime || item.created,
+      updated:item.updated_time || item.updatedTime || item.updated,votes:item.voteup_count ?? item.voteupCount,
+      isPaid:paid(item),source,ref,titleImage};
+  }
+  function isFull(item) {
+    const html=contentOf(item);
+    if (!html) return false;
+    if (item.is_normal === false || item.is_truncated === true || item.isTruncated === true) return false;
+    const excerpt=item.excerpt || item.excerpt_new || '';
+    // An excerpt stored under a list-content field is never accepted as full.
+    return !excerpt || text(html)!==text(excerpt) || !/(?:\.\.\.|…|阅读全文)\s*$/.test(text(html));
+  }
+  async function api(ref) {
+    const site=ref.kind==='article' ? 'https://zhuanlan.zhihu.com' : 'https://www.zhihu.com';
+    const path=ref.kind==='article' ? `/api/articles/${ref.id}` : `/api/v4/${ref.kind==='question'?'questions':ref.kind==='pin'?'pins':'answers'}/${ref.id}`;
+    const url=new URL(path,location.hostname==='localhost'||location.hostname==='127.0.0.1' ? location.origin : site);
+    url.searchParams.set('include',`${ref.kind==='question'?'detail,':ref.kind==='pin'?'content_html,':''}content,excerpt,created_time,updated_time,voteup_count,paid_info,answer_type`);
+    const response=await fetch(url,{credentials:'include',headers:{Accept:'application/json'},signal:AbortSignal.timeout(12000)});
+    if(!response.ok) throw new Error(`HTTP ${response.status}`);
+    const item=await response.json();
+    if(paid(item)) return normalize(item,ref,'api');
+    if(!isFull(item)) throw new Error('Full content missing');
+    return normalize(item,ref,'api');
+  }
+  async function detailPage(ref) {
+    if (!ref.detail) throw new Error('No detail URL');
+    const response=await fetch(ref.detail,{credentials:'include',signal:AbortSignal.timeout(12000)});
+    if(!response.ok) throw new Error(`HTTP ${response.status}`);
+    const doc=new DOMParser().parseFromString(await response.text(),'text/html');
+    const script=doc.querySelector('#js-initialData');
+    if(script) try {
+      const data=JSON.parse(script.textContent),entities=data.initialState?.entities || data.entities || {};
+      const item=entities[ref.kind==='question'?'questions':ref.kind==='article'?'articles':ref.kind==='pin'?'pins':'answers']?.[ref.id];
+      if(item && (paid(item)||isFull(item))) return normalize(item,ref,'detail-data');
+    } catch { /* The visible full document is also a valid full-content source. */ }
+    const content=doc.querySelector(ref.kind==='question'?'.QuestionHeader-detail .RichText, .QuestionRichText .RichText, .QuestionHeader-detail .ztext':'.AnswerItem .RichText, .Post-RichText, .PinItem-remainContentRichText');
+    if(!content || content.closest('.RichContent.is-collapsed') || doc.querySelector('.KfeCollection-PurchaseBtn,.KfeCollection-PaidAnswerFooter')) throw new Error('No public full content');
+    return {html:content.innerHTML,plain:content.textContent.trim(),author:{},source:'detail-page',ref,isPaid:false};
+  }
+  async function resolve(ref) {
+    readEmbedded();
+    const item=embedded.get(ref.key);
+    if(item && paid(item)) return normalize(item,ref,'embedded');
+    // A real detail request is made for every list card; the list excerpt is
+    // never used for the new two-line summary, even if named "content".
+    try {return await api(ref);} catch(error) {
+      if(item && isFull(item)) return normalize(item,ref,'embedded');
+      try {return await detailPage(ref);} catch {throw error;}
+    }
+  }
+  function drain() {
+    while(running<3 && queue.length) {
+      const task=queue.shift();running++;
+      resolve(task.ref).then(task.resolve,task.reject).finally(()=>{running--;drain();});
+    }
+  }
+  function load(ref) {
+    if(!ref.key) return Promise.reject(new Error('Content identity missing'));
+    if(!cache.has(ref.key)) cache.set(ref.key,new Promise((resolve,reject)=>{queue.push({ref,resolve,reject});drain();}));
+    return cache.get(ref.key);
+  }
+  const videoCache=new Map();
+  function videoReference(value) {
+    try {
+      let parsed=new URL(value,location.href);
+      for(let count=0;count<2 && parsed.hostname==='link.zhihu.com';count++) {
+        const target=parsed.searchParams.get('target');if(!target)return null;
+        parsed=new URL(target);
+      }
+      const id=parsed.hostname==='www.zhihu.com' && /^https?:$/.test(parsed.protocol) && parsed.pathname.match(/^\/video\/(\d{5,25})\/?$/)?.[1];
+      return id?{id,url:'https://www.zhihu.com/video/'+id}:null;
+    }catch{return null;}
+  }
+  function video(id,options={}) {
+    id=String(id||'');
+    if(!/^\d{5,25}$/.test(id))return Promise.reject(new Error('Invalid native video id'));
+    const previous=videoCache.get(id),now=Date.now();
+    if(previous && (previous.pending || previous.expiresAt>now && !(options.refresh&&previous.failed)))return previous.promise;
+    const record={pending:true,expiresAt:0,failed:false};
+    const url=value=>{try{const result=new URL(value);return /^https?:$/.test(result.protocol)?result.href:'';}catch{return '';}};
+    record.promise=(async()=>{
+      // Public player metadata: no account token, cookies or persistent store.
+      const response=await fetch('https://lens.zhihu.com/api/videos/'+id,{credentials:'omit',headers:{Accept:'application/json'},signal:AbortSignal.timeout(8000)});
+      if(!response.ok)throw new Error('Native video metadata HTTP '+response.status);
+      const data=await response.json();
+      const candidates=Object.values(data.playlist||{}).filter(item=>item&&typeof item==='object'&&url(item.play_url)&&(/mp4/i.test(item.format||'')||/\.mp4(?:[?#]|$)/i.test(item.play_url))).sort((a,b)=>(Number(b.width)||0)*(Number(b.height)||0)-(Number(a.width)||0)*(Number(a.height)||0));
+      if(!candidates.length)throw new Error('Native video has no playable file');
+      const href=url(candidates[0].play_url),parsed=new URL(href),clock=Date.parse(response.headers.get('date')||'')||Date.now();
+      const expiry=[parsed.searchParams.get('expiration'),parsed.searchParams.get('expires'),parsed.searchParams.get('auth_key')?.match(/^(\d{10,13})(?:-|$)/)?.[1]].map(Number).filter(value=>Number.isFinite(value)&&value>1e9).map(value=>value>1e12?value:value*1000);
+      const signedDeadline=expiry.length?Math.min(...expiry)-clock+Date.now()-15000:Infinity;
+      if(signedDeadline<=Date.now())throw new Error('Native video file expired');
+      const expiresAt=Math.min(Date.now()+120000,signedDeadline);
+      record.expiresAt=expiresAt;
+      return {id,href,poster:url(data.cover_info?.thumbnail||''),title:typeof data.title==='string'?data.title.trim().slice(0,240):'',duration:Number(data.duration)||0,expiresAt};
+    })().catch(error=>{record.failed=true;record.expiresAt=Date.now()+15000;throw error;}).finally(()=>{record.pending=false;});
+    videoCache.set(id,record);return record.promise;
+  }
+  function fragment(html) {
+    const doc=new DOMParser().parseFromString(String(html || ''),'text/html');
+    for(const node of doc.querySelectorAll('script,style,link,object,embed,base,meta')) node.remove();
+    for(const node of doc.querySelectorAll('*')) {
+      for(const attr of [...node.attributes]) if(/^on/i.test(attr.name) || /^(?:javascript|vbscript):/i.test(attr.value.trim())) node.removeAttribute(attr.name);
+      if(node.matches('iframe')) {node.dataset.src=node.getAttribute('src') || node.getAttribute('data-src') || '';node.removeAttribute('src');node.removeAttribute('srcdoc');node.setAttribute('sandbox','');}
+      if(node.matches('video,audio')) {node.removeAttribute('autoplay');node.preload='none';}
+      if(node.matches('a[href]') && videoReference(node.getAttribute('href')))node.classList.add('VideoCard');
+    }
+    const result=document.createDocumentFragment();
+    for(const child of [...doc.body.childNodes]) result.append(document.importNode(child,true));
+    return result;
+  }
+  globalThis.__ZD_DATA__={identity,load,video,videoReference,fragment,text,paid};
+})();
