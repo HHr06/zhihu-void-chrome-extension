@@ -531,6 +531,26 @@ img[class*="Avatar"], img[class*="avatar"], .UserLink img, .AuthorInfo img, .Pos
 .zd-reader-card.zd-collapsed.zd-title-media-multiline :is(.zd-card-summary,.zd-card-body.zd-native-collapsed) { display: none !important; }
 .RichContent-inner { margin-top: 0 !important; }
 
+/* Keep native creation declarations and their disclosure handlers. */
+.zd-creation-declaration {
+  color: #454545 !important;
+  background: #f1f1f1 !important;
+  border-color: #ddd !important;
+}
+.zd-creation-declaration *, .zd-creation-declaration-popup * { color: inherit !important; }
+:is(.zd-creation-declaration, .zd-creation-declaration-popup) svg:not([fill="none"]),
+:is(.zd-creation-declaration, .zd-creation-declaration-popup) svg [fill]:not([fill="none"]) {
+  fill: currentColor !important;
+}
+:is(.zd-creation-declaration, .zd-creation-declaration-popup) svg[stroke]:not([stroke="none"]),
+:is(.zd-creation-declaration, .zd-creation-declaration-popup) svg [stroke]:not([stroke="none"]) {
+  stroke: currentColor !important;
+}
+.zd-creation-declaration-row { margin-bottom: var(--zd-reading-paragraph-gap, .5em) !important; }
+.zd-creation-declaration-group { margin-bottom: 0 !important; padding-bottom: 0 !important; }
+.zd-creation-declaration-popup { color: #454545 !important; background: #fff !important; }
+.zd-creation-declaration-popup .zd-creation-declaration { background: transparent !important; }
+
 /* Compact content and reversible, two-line reading cards. */
 .ContentItem-title, .zd-card-title {
   margin: 0 0 6px !important;

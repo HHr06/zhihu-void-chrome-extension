@@ -37,6 +37,8 @@
   const ACTION_CONTROL = 'button, a[role="button"], [role="button"]';
   const VOTE_OPERATIONS = '.ContentItem-actions, .Post-SideActions, .Post-ActionMenu, .VoteButton, .VoteButtons, .VoteButton-group, .zd-vote-widget, .zd-vote-rail, .zd-annotation-toolbar, .zd-annotation-shell';
   const SUMMARY_OWNER = '.AnswerItem, .ArticleItem, .AnswerCard, .ContentItem, .Post-Main, .zd-reader-card';
+  const CREATION_OWNED = '.zd-creation-declaration,.zd-creation-declaration-row,.zd-creation-declaration-group,.zd-creation-declaration-popup';
+  const CREATION_EXCLUDE = UI_TEXT_EXCLUDE + ',.CommentsV2,.Comments-container,.CommentListV2,.CommentItem,.CommentV2,.zd-comments-scope,[data-comment-id],.Post-Editor,.DraftEditor-root,.AuthorInfo,.UserLink,a[href*="/people/"],.zd-intro,h1,h2,h3,h4,h5,h6,.ContentItem-title,.Post-Title';
   const HEADER_SEARCH_INPUT = '.AppHeader .SearchBar input:not([type="hidden"]), .ColumnPageHeader .SearchBar input:not([type="hidden"]), .AppHeader [role="search"] input:not([type="hidden"]), header[role="banner"] [role="search"] input:not([type="hidden"]), .zd-search-root input:not([type="hidden"])';
   const COMMENT_ITEM = '.CommentItem, .CommentV2, [data-comment-id], [data-za-detail-view-path-module="CommentItem"], .zd-comment-item';
   const COMMENT_BODY = '.CommentItem-content, .CommentV2-content, .CommentContent, .RichText, .ztext, .zd-comment-body, p';
@@ -90,10 +92,13 @@
   }
 
   function badges(root) {
+    const declarations = creationDeclarations(root);
     const pinned = node => text(node) === '作者置顶';
     for (const node of find(root, 'span, a, div')) {
-      if (pinned(node) && isLeafLabel(node) && !node.closest(READING + ', ' + AUTH + ', a[href*="/people/"], .AuthorInfo-name, .ProfileHeader-name, .zd-intro-name') && node.closest(COMMENT_ROOT)) node.classList.add('zd-comment-pin-label');
-      if (!/^(?:作者|答主|提问者|楼主)$/.test(text(node)) || !isLeafLabel(node) || node.closest('.zd-comment-owner-badge,'+READING + ', ' + AUTH + ', a[href*="/people/"], .AuthorInfo-name, .ProfileHeader-name, .MemberPopover-name, .zd-intro-name')) continue;
+      const value = text(node);
+      if (/^创作声明\s*[:：]?$/.test(value)) declarations?.inspect(node);
+      if (value === '作者置顶' && isLeafLabel(node) && !node.closest(READING + ', ' + AUTH + ', a[href*="/people/"], .AuthorInfo-name, .ProfileHeader-name, .zd-intro-name') && node.closest(COMMENT_ROOT)) node.classList.add('zd-comment-pin-label');
+      if (!/^(?:作者|答主|提问者|楼主)$/.test(value) || !isLeafLabel(node) || node.closest('.zd-comment-owner-badge,'+READING + ', ' + AUTH + ', a[href*="/people/"], .AuthorInfo-name, .ProfileHeader-name, .MemberPopover-name, .zd-intro-name')) continue;
       if (node.closest('.CommentItem-meta, .CommentV2-meta, .AuthorInfo-head')) { hide(node); continue; }
       // The role tag can be a sibling of an entire UserLink wrapper. Only a
       // compact label on the profile-link baseline qualifies in hashed rows.
@@ -258,6 +263,62 @@
         anchor = parent;
       }
     }
+    declarations?.finish();
+  }
+
+  function creationDeclarations(root) {
+    let scope = root.closest(CREATION_OWNED) || root;
+    if (root.closest(CREATION_EXCLUDE) && scope === root && !root.querySelector(CREATION_OWNED)) return null;
+    for (let parent = scope.parentElement?.closest(CREATION_OWNED); parent; parent = scope.parentElement?.closest(CREATION_OWNED)) scope = parent;
+    const previous = find(scope, CREATION_OWNED), desired = new Map();
+    const classes = ['zd-creation-declaration','zd-creation-declaration-row','zd-creation-declaration-group','zd-creation-declaration-popup'];
+    const keep = (node, name) => { if (!desired.has(node)) desired.set(node, new Set()); desired.get(node).add(name); };
+    const content = READING + ',.AuthorInfo,.zd-intro,.ContentItem-title,.Post-Title,.ContentItem-actions,img,video,iframe,input,textarea,button,p,blockquote,ul,ol';
+    const isolated = (node, value) => node.matches('div,section,aside') && !node.matches('body,main,article,' + SUMMARY_OWNER) && !node.closest(CREATION_EXCLUDE) && !node.querySelector(content) && text(node) === value;
+    const inspect = heading => {
+      if (!/^创作声明\s*[:：]?$/.test(text(heading)) || !isLeafLabel(heading) || heading.closest(CREATION_EXCLUDE)) return;
+      for (let chip = heading.parentElement, depth = 0; chip && depth < 4; chip = chip.parentElement, depth++) {
+        if (chip.matches('body,main,article,' + SUMMARY_OWNER) || chip.closest(CREATION_EXCLUDE) || chip.querySelector(content)) break;
+        const style = getComputedStyle(chip), height = parseFloat(style.height);
+        if (!/^(?:inline-)?flex$/.test(style.display) || height < 24 || height > 44 || style.alignItems !== 'center') continue;
+        const children = [...chip.children], name = children.find(child => child.contains(heading));
+        if (!name || name === heading || text(name) !== text(heading)) continue;
+        const others = children.filter(child => child !== name), icons = others.filter(child => child.matches('svg'));
+        if (others.some(child => !child.matches('svg') && !/^[:：]?\s*内容/.test(text(child)))) continue;
+        if (icons.length === 1 && /Chevron|Arrow(?:Up|Down)|Caret/i.test(icons[0].getAttribute('class') || icons[0].getAttribute('data-icon') || '') && style.cursor === 'pointer') {
+          keep(chip, 'zd-creation-declaration');
+          const row = chip.parentElement;
+          if (row && isolated(row, text(chip))) {
+            keep(row, 'zd-creation-declaration-row');
+            const group = row.parentElement;
+            if (group && !group.closest(CREATION_EXCLUDE) && !group.matches('body,main,article,' + SUMMARY_OWNER) && !group.querySelector(content)) {
+              const layout = getComputedStyle(group);
+              if (/^(?:inline-)?flex$/.test(layout.display) && layout.flexWrap === 'wrap') keep(group, 'zd-creation-declaration-group');
+            }
+          }
+          return;
+        }
+        // The native details header has no arrow; accept it only inside its
+        // separate positioned popup, followed by the actual declaration text.
+        const details = chip.parentElement, description = chip.nextElementSibling;
+        if (icons.length || style.cursor === 'pointer' || !description || !text(description) || !details || details.querySelector(content)) continue;
+        const value = text(details);
+        if (value.length > 2000 || text(description) === text(chip)) continue;
+        for (let popup = details.parentElement, level = 0; popup && level < 4; popup = popup.parentElement, level++) {
+          if (!isolated(popup, value)) break;
+          if (/^(?:absolute|fixed)$/.test(getComputedStyle(popup).position)) {
+            keep(chip, 'zd-creation-declaration'); keep(popup, 'zd-creation-declaration-popup'); return;
+          }
+        }
+      }
+    };
+    for (const chip of previous.filter(node => node.classList.contains('zd-creation-declaration'))) {
+      for (const heading of chip.querySelectorAll('span,a,div')) if (/^创作声明\s*[:：]?$/.test(text(heading))) inspect(heading);
+    }
+    return {inspect, finish() {
+      for (const node of previous) for (const name of classes) if (node.classList.contains(name) && !desired.get(node)?.has(name)) node.classList.remove(name);
+      for (const [node, names] of desired) for (const name of names) if (!node.classList.contains(name)) node.classList.add(name);
+    }};
   }
 
   function isLeafLabel(node) {
@@ -2930,6 +2991,7 @@
     for (const record of records) {
       if(record.type==='characterData') {
         const element=record.target.parentElement;
+        if(element?.closest(CREATION_OWNED) || element && /^创作声明\s*[:：]?$/.test(text(element)) && !element.closest(CREATION_EXCLUDE)){queue(element);continue;}
         if(element?.closest('.QuestionRichText,.QuestionHeader-detail')){queue(element);continue;}
         if(element?.closest(COMMENT_ROOT) && !element.closest('#zd-image-preview,.zd-card-measure-root,[contenteditable="true"],.Editable'))queue(element);
         continue;
@@ -2940,11 +3002,14 @@
         if(headerSearchMutation(record))continue;
         if (record.attributeName === 'class') {
           const nativeClasses = value => String(value || '').split(/\s+/).filter(name => name && !name.startsWith('zd-')).sort().join(' ');
+          const creation = record.target.closest(CREATION_OWNED), previouslyOwned = /\bzd-creation-declaration(?:-row|-group|-popup)?\b/.test(record.oldValue || '');
+          if ((creation || previouslyOwned) && (nativeClasses(record.oldValue) !== nativeClasses(record.target.getAttribute('class')) || previouslyOwned && !creation)) { queue(record.target); continue; }
           if(record.target.matches('.QuestionRichText,.QuestionHeader-detail')&&nativeClasses(record.oldValue)!==nativeClasses(record.target.getAttribute('class'))){queue(record.target);continue;}
           if (nativeClasses(record.oldValue) === nativeClasses(record.target.getAttribute('class')) || !record.target.closest('.zd-search-panel,.zd-search-root,.SearchBar')) continue;
         }
         if (record.attributeName === 'style') {
           const nativeStyle = value => String(value || '').replace(/--zd-search-dropdown-[\w-]+\s*:[^;]*(?:;|$)/g,'').replace(/\s+/g,' ').trim();
+          if (record.target.closest(CREATION_OWNED) && nativeStyle(record.oldValue) !== nativeStyle(record.target.getAttribute('style'))) { queue(record.target); continue; }
           if (nativeStyle(record.oldValue) === nativeStyle(record.target.getAttribute('style')) || !record.target.closest('.zd-search-panel,.zd-search-root,.SearchBar')) continue;
         }
         if (record.attributeName === 'placeholder' && record.target.matches(HEADER_SEARCH_INPUT)) {
@@ -2960,7 +3025,7 @@
         if(changed.length && changed.every(node=>node instanceof Element && node.matches('.zd-card-measure-root')))continue;
         for (const node of record.addedNodes) if (node instanceof Element) queue(node);
         if ([...record.addedNodes].some(node => node.nodeType === Node.TEXT_NODE)) queue(record.target);
-        if (record.removedNodes.length && (questionHeaders.size || record.target.closest('.zd-comment-item, .zd-comment-metadata-source, .zd-search-panel'))) queue(record.target);
+        if (record.removedNodes.length && (questionHeaders.size || record.target.closest(CREATION_OWNED + ',.zd-comment-item, .zd-comment-metadata-source, .zd-search-panel'))) queue(record.target);
       }
     }
   });

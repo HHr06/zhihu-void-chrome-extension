@@ -107,11 +107,22 @@
   const group = String.raw`[（(]\s*${item}(?:\s*[/／|｜、,，;；]\s*${item})*\s*[）)]`;
   const leading = new RegExp(String.raw`^(?:\s*${group}\s*)+`, 'u');
   const trailing = new RegExp(String.raw`(?:\s*${group}\s*)+$`, 'u');
-  const iconURL = chrome.runtime.getURL('favicon-monochrome.ico');
+  const iconURL = chrome.runtime.getURL('favicon-monochrome.ico') + '?style=blue-cap';
   let head;
   let ownedIcon;
   let queued = false;
 
+  function readingTitle() {
+    const path = location.pathname;
+    if (/\/(?:signin|signup|account|settings|creator|write|consult|captcha|verify|verification|edit|draft)(?:\/|$)/i.test(path)) return '';
+    if (/^\/p\/\d+\/?$/.test(path)) return '文章';
+    if (location.hostname === 'zhuanlan.zhihu.com') return '';
+    if (/^\/(?:$|(?:follow|hot)\/?$)/.test(path)) return '主页';
+    if (/^\/search\/?$/.test(path)) return '搜索';
+    if (/^\/question\/\d+(?:\/answer\/\d+)?\/?$/.test(path)) return '问题';
+    if (/^\/(?:people|org)\/[^/]+(?:\/[^/]+)*\/?$/.test(path)) return '用户';
+    return '';
+  }
   function isIcon(node) {
     return node instanceof HTMLLinkElement && node.rel.toLowerCase().split(/\s+/).includes('icon');
   }
@@ -132,7 +143,7 @@
     }
     if (!head) return;
     const title = document.title;
-    const cleaned = title.replace(leading, '').replace(trailing, '');
+    const cleaned = readingTitle() || title.replace(leading, '').replace(trailing, '');
     if (cleaned !== title) document.title = cleaned;
     for (const icon of head.querySelectorAll('link[rel]')) if (isIcon(icon)) normalizeIcon(icon);
     if (!ownedIcon?.isConnected || ownedIcon.parentElement !== head) {
@@ -159,6 +170,9 @@
   }).observe(document.documentElement, {childList: true});
   document.addEventListener('visibilitychange', schedule);
   document.addEventListener('DOMContentLoaded', schedule, {once: true});
+  window.addEventListener('pageshow', schedule);
+  window.addEventListener('popstate', schedule);
+  window.navigation?.addEventListener('currententrychange', schedule);
   schedule();
   }
   if (document.documentElement) start();
