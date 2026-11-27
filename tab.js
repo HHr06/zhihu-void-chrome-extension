@@ -107,7 +107,7 @@
   const group = String.raw`[（(]\s*${item}(?:\s*[/／|｜、,，;；]\s*${item})*\s*[）)]`;
   const leading = new RegExp(String.raw`^(?:\s*${group}\s*)+`, 'u');
   const trailing = new RegExp(String.raw`(?:\s*${group}\s*)+$`, 'u');
-  const iconURL = chrome.runtime.getURL('favicon-monochrome.ico') + '?style=blue-cap';
+  const iconURL = chrome.runtime.getURL('favicon-monochrome.ico') + '?style=blue-cap-transparent';
   let head;
   let ownedIcon;
   let queued = false;
