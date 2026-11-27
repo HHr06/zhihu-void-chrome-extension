@@ -82,9 +82,42 @@
   let commentHoverAnchor = null;
   const commentUserPopovers = new Map();
   const commentUserPopoverStates = new WeakMap();
+  const pendingUserPopoverRoots = new Set();
+  const unresolvedUserPopoverRoots = new Set();
   const peoplePath = node => {
     try { const url=new URL(node?.getAttribute('href')||'',location.href);return /^\/people\/[^/]+\/?$/.test(url.pathname)?url.pathname.replace(/\/$/,''):null; } catch { return null; }
   };
+  const peopleIdentityPath = node => {
+    try { const url=new URL(node?.getAttribute('href')||'',location.href),match=url.pathname.match(/^(\/people\/[^/]+)(?:\/(?:answers|posts|followers))?\/?$/);return match?.[1]||null; } catch { return null; }
+  };
+  function rememberUserPopoverRoot(node) {
+    if(!commentHoverAnchor?.isConnected||node===document.body||node.closest('.zd-comment-user-view'))return;
+    const known=node.closest('.zd-comment-user-popover');
+    if(known){pendingUserPopoverRoots.add(known);return;}
+    const pageRoots='main,article,.App-main,.QuestionPage,.Question-main,.Question-mainColumn,.Topstory-mainColumn,.Topstory-content,.Search-container,.SearchMain,.SearchResult-List,.Profile-main,.Profile-mainColumn,.List,.List-item,.TopstoryItem,.SearchResult-Card,.AnswerItem,.ArticleItem,.AnswerCard,.ContentItem,.Post-Main,.zd-reader-card,.zd-comment-item,.zd-comment-head,.zd-comments-scope,.Comments-container,.CommentsV2,[role="dialog"]';
+    if(node.matches(pageRoots)||node.querySelector('.List,.zd-reader-card,.AnswerItem,.ArticleItem,.AnswerCard,.TopstoryItem,.SearchResult-Card,.Question-mainColumn,.Topstory-mainColumn,.Profile-mainColumn')||node.closest('.ProfileHeader,.Profile-main,.Profile-mainColumn,.QuestionHeader,.AuthorInfo,.Post-Author,.zd-intro,'+READING))return;
+    const key=peoplePath(commentHoverAnchor);
+    if(!find(node,'a[href*="/people/"]').some(link=>peopleIdentityPath(link)===key))return;
+    // A newly hydrated stat link proves the surrounding floating card's ID.
+    // Track that bounded card so later sibling button/text updates wake it too.
+    node=commentUserPopoverSurface(node)||node;
+    for(const root of unresolvedUserPopoverRoots)if(!root.isConnected)unresolvedUserPopoverRoots.delete(root);
+    unresolvedUserPopoverRoots.add(node);pendingUserPopoverRoots.add(node);
+    // Only small recently changed subtrees survive while native positioning
+    // and text hydrate; never retain the document or an unbounded page feed.
+    while(unresolvedUserPopoverRoots.size>16)unresolvedUserPopoverRoots.delete(unresolvedUserPopoverRoots.values().next().value);
+  }
+  function userPopoverMutation(record) {
+    const node=record.target instanceof Element?record.target:record.target.parentElement;
+    if(!node||node===document.body||!commentHoverAnchor?.isConnected||node.closest('.zd-comment-user-view'))return;
+    if(record.type==='attributes'&&['class','style'].includes(record.attributeName)) {
+      const native=value=>record.attributeName==='class'?String(value||'').split(/\s+/).filter(name=>name&&!name.startsWith('zd-')).sort().join(' '):String(value||'').replace(/--zd-user-(?:left|top)\s*:[^;]*(?:;|$)/g,'').replace(/\s+/g,' ').trim();
+      if(native(record.oldValue)===native(node.getAttribute(record.attributeName)))return;
+    }
+    const known=node.closest('.zd-comment-user-popover');if(known)pendingUserPopoverRoots.add(known);
+    for(const root of unresolvedUserPopoverRoots)if(!root.isConnected)unresolvedUserPopoverRoots.delete(root);else if(root===node||root.contains(node)||node.contains(root))pendingUserPopoverRoots.add(root);
+    if(pendingUserPopoverRoots.size&&!frame)frame=requestAnimationFrame(flush);
+  }
   function commentUserPopoverSurface(node) {
     // A matching profile URL also occurs in ordinary profile/page content.
     // Only an actual floating shell or an explicit native hover-card surface
@@ -101,7 +134,7 @@
   function positionCommentUserPopover(popover,state) {
     if(!popover.isConnected||!state.anchor.isConnected){commentUserPopovers.delete(popover);return;}
     const style=getComputedStyle(popover);
-    if(popover.hidden||style.display==='none'||style.visibility==='hidden'){commentUserPopovers.delete(popover);return;}
+    if(popover.hidden||popover.getAttribute('aria-hidden')==='true'||style.display==='none'||style.visibility==='hidden'){commentUserPopovers.delete(popover);return;}
     const rect=state.anchor.getBoundingClientRect(),box=popover.getBoundingClientRect();
     if(!rect.width||!rect.height||!box.width||!box.height){commentUserPopovers.delete(popover);return;}
     commentUserPopovers.set(popover,state);
@@ -115,10 +148,18 @@
     if(commentUserPopoverSurface(popover)!==popover)return;
     if(!popover.matches('.Popover-content,.Tooltip-content,[role="tooltip"],.HoverCard,.Hovercard,.UserCard,.UserPopover-card,.UserHoverCard')&&![...popover.querySelectorAll('button,[role="button"]')].some(button=>isFollowOrMessage(label(button))))return;
     const key=peoplePath(anchor),links=[...popover.querySelectorAll('a[href*="/people/"]')].filter(link=>!link.closest('.zd-comment-user-view'));
-    const name=links.find(link=>peoplePath(link)===key&&text(link));
+    const names=links.filter(link=>peoplePath(link)&&text(link)&&!link.closest('.NumberBoard,.MemberPopover-headline,.MemberPopover-bio,.UserHoverCard-headline,.UserPopover-headline,.AuthorInfo-detail,[class*="headline"],[class*="signature"],[class*="description"],'+READING));
+    const identities=new Set(links.filter(link=>link.closest('.NumberBoard')&&!peoplePath(link)).map(peopleIdentityPath).filter(Boolean));
+    // Native comments can link to a stable user ID while this card's name
+    // uses that user's alias. Its own NumberBoard supplies the same ID in
+    // /answers, /posts and /followers links; display names never prove identity.
+    if(identities.size>1||new Set(names.map(peoplePath)).size>1)return;
+    const exact=names.find(link=>peoplePath(link)===key);
+    if(!exact&&!(identities.size===1&&identities.has(key)))return;
+    const name=exact||names.find(link=>link.matches('.UserLink-link'))||names[0];
     if(!name)return;
     let state=commentUserPopoverStates.get(popover);
-    if(!state){
+    if(!state||state.view.parentElement!==popover){
       const view=document.createElement('div');view.className='zd-owned-user-popover zd-comment-user-view';
       const photo=document.createElement('img');photo.className='zd-keep-avatar';
       const content=document.createElement('div'),title=document.createElement('a'),headline=document.createElement('div');headline.className='zd-owned-user-headline';
@@ -127,7 +168,7 @@
     const native=selector=>[...popover.querySelectorAll(selector)].filter(node=>!node.closest('.zd-comment-user-view'));
     const photo=native(AVATARS+', img').find(node=>!node.closest('button')&&!node.matches('.emoji,[data-emoji]'));
     const detailNode=node=>isLeafLabel(node)&&!node.closest('a,button,[role="button"],.NumberBoard')&&text(node)&&text(node)!==text(name)&&!(/^(?:回答|文章|关注者|关注了|粉丝|获赞|获赞同|获赞数|关注数|[\d,.万亿]+)$/.test(text(node)))&&!!(name.compareDocumentPosition(node)&Node.DOCUMENT_POSITION_FOLLOWING);
-    const headline=native('.MemberPopover-headline,.MemberPopover-bio,.UserHoverCard-headline,.UserPopover-headline,.AuthorInfo-detail,[class*="headline"],[class*="signature"],[class*="description"]')[0]||native('p,div,span').find(detailNode);
+    const headline=native('.MemberPopover-headline,.MemberPopover-bio,.UserHoverCard-headline,.UserPopover-headline,.AuthorInfo-detail,[class*="headline"],[class*="signature"],[class*="description"],.ztext')[0]||native('p,div,span').find(detailNode);
     state.anchor=anchor;
     if(state.title.href!==name.href)state.title.href=name.href;if(state.title.textContent!==text(name))state.title.textContent=text(name);
     const detail=text(headline);if(state.headline.textContent!==detail)state.headline.textContent=detail;if(state.headline.hidden!==!detail)state.headline.hidden=!detail;
@@ -135,6 +176,7 @@
     if(src&&state.photo.getAttribute('src')!==src)state.photo.src=src;if(state.photo.alt!==text(name))state.photo.alt=text(name);
     for(const child of popover.children)if(child!==state.view&&!child.classList.contains('zd-comment-user-native'))child.classList.add('zd-comment-user-native');
     if(!popover.classList.contains('zd-comment-user-popover'))popover.classList.add('zd-comment-user-popover');positionCommentUserPopover(popover,state);
+    for(const root of unresolvedUserPopoverRoots)if(!root.isConnected||popover.contains(root)||root.contains(popover))unresolvedUserPopoverRoots.delete(root);
   }
   function userPopovers(root) {
     const candidates = new Set(find(root, POPOVER+',.zd-comment-user-popover'));
@@ -145,7 +187,7 @@
     // Modern user cards use generated class names. Match the currently hovered
     // comment's profile URL plus native Follow/Message controls, never prose.
     if(commentHoverAnchor?.isConnected&&root!==document.body)for(const link of find(root,'a[href*="/people/"]')) {
-      if(peoplePath(link)!==peoplePath(commentHoverAnchor)||link.closest('.zd-comment-user-view,.zd-owned-user-popover,'+READING))continue;
+      if(peopleIdentityPath(link)!==peoplePath(commentHoverAnchor)||link.closest('.zd-comment-user-view,.zd-owned-user-popover,'+READING))continue;
       for(let node=link.parentElement,depth=0;node&&node!==document.body&&depth<7;node=node.parentElement,depth++) {
         if(node.matches('.zd-comment-item,.zd-comments-scope,.CommentItem,.CommentV2,.Modal-content,[role="dialog"],.QuestionHeader,.AnswerItem,.Post-Main'))break;
         if([...node.querySelectorAll('button,[role="button"]')].some(button=>isFollowOrMessage(label(button)))) {
@@ -3032,6 +3074,7 @@
       for (let parent = node.parentElement; parent; parent = parent.parentElement) if (boundaries.has(parent)) return false;
       return true;
     });
+    const userPopoverRoots=[...pendingUserPopoverRoots];pendingUserPopoverRoots.clear();
     let pageChanged = false;
     for (const root of roots) {
       if (!root.isConnected) continue;
@@ -3042,6 +3085,9 @@
       const menu = root.closest?.(SEARCH_PANELS);
       if (menu && menu !== root) searches(menu);
     }
+    // Preserve these incremental candidates even when unrelated native portal
+    // removal made the general dirty boundary coalesce to document.body.
+    for(const root of userPopoverRoots)if(root.isConnected)userPopovers(root);
     // Opening/voting/loading a comment does not change the page's profile,
     // question or header structure. Their full-page scans are independent.
     if (pageChanged) {
@@ -3060,10 +3106,12 @@
   function queue(node) {
     if (!(node instanceof Element) || node.closest('#zd-image-preview,.zd-card-measure-root')) return;
     pending.add(node);
+    rememberUserPopoverRoot(node);
     if (!frame) frame = requestAnimationFrame(flush);
   }
   const observer = new MutationObserver(records => {
     for (const record of records) {
+      userPopoverMutation(record);
       if(record.type==='characterData') {
         const element=record.target.parentElement;
         if(element?.closest(CREATION_OWNED) || element && /^创作声明\s*[:：]?$/.test(text(element)) && !element.closest(CREATION_EXCLUDE)){queue(element);continue;}
@@ -3120,6 +3168,7 @@
   const trackCommentUserAnchor=event=>{
     const anchor=event.target.closest?.('a[href*="/people/"]');
     if(!anchor?.closest('.zd-comment-head')||anchor.closest('.zd-comment-user-view')||!peoplePath(anchor))return;
+    if(peoplePath(commentHoverAnchor)!==peoplePath(anchor)){unresolvedUserPopoverRoots.clear();pendingUserPopoverRoots.clear();}
     commentHoverAnchor=anchor;
     for(const popover of commentUserPopovers.keys())userPopovers(popover);
   };
