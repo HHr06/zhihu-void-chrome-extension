@@ -1285,6 +1285,27 @@ img.zd-emoji, .RichText img.zd-emoji, .CommentItem img.zd-emoji, .CommentV2 img.
   line-height: 1.6 !important;
   overflow-wrap: break-word;
 }
+.zd-comment-user-popover {
+  position: fixed !important;
+  left: var(--zd-user-left) !important;
+  top: var(--zd-user-top) !important;
+  right: auto !important;
+  bottom: auto !important;
+  z-index: 2147483645 !important;
+  width: 260px !important;
+  max-width: calc(100vw - 24px) !important;
+  height: auto !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  transform: none !important;
+}
+.zd-comment-user-popover > .zd-comment-user-native { display: none !important; }
+.zd-comment-user-view { position: static !important; width: 100% !important; }
+.zd-comment-user-view > img[hidden], .zd-comment-user-view .zd-owned-user-headline[hidden] { display: none !important; }
 
 /* The marked selection shell supplies the only dark surface. */
 .zd-annotation-shell, .zd-annotation-toolbar {
@@ -1706,7 +1727,7 @@ html body .zd-comment-pin-label { display: inline !important; color: #8a8f98 !im
 .QuestionHeader .zd-question-detail-complete[hidden], .QuestionHeader .zd-question-detail-fallback[hidden] { display: none !important; }
 .QuestionHeader .zd-question-detail.zd-question-detail-line { margin-top: 5px !important; }
 .QuestionHeader .zd-question-detail, .QuestionHeader .zd-question-detail-text, .QuestionHeader .zd-question-detail-complete { cursor: text !important; }
-.QuestionHeader .zd-question-detail :is(a[href],.zd-image-placeholder,.zd-video-placeholder) { cursor: pointer !important; }
+.QuestionHeader .zd-question-detail :is(a[href],.zd-image-placeholder,.zd-video-placeholder) { pointer-events: auto !important; cursor: pointer !important; }
 .QuestionHeader .zd-question-detail.zd-question-detail-empty,
 .QuestionHeader .zd-question-detail-text.zd-question-detail-original-hidden,
 .QuestionHeader .zd-question-detail-preview-cover,

@@ -6,6 +6,7 @@
   document.documentElement.dataset.zdActive = 'true';
 
   const CONTENT = '.RichText, .ztext, .RichContent, .Post-content, .PinItem, .PinDetail, .CommentItem, .CommentV2, .CommentContent, .zd-comment-body, .zd-comments-scope, .QuestionHeader-detail, .QuestionRichText';
+  const QUESTION_BODY = '.QuestionRichText [itemprop="text"], .QuestionHeader-detail [itemprop="text"], .zd-question-detail-text, .zd-question-detail-complete';
   const IMAGE_SCOPE = `${CONTENT}, .ZvideoItem .ZVideoItem-video, .RichContent-cover, .TitleImage, .Post-TitleImage, .zd-title-media-line, .Image-Wrapper-Preview, .Image-PreviewVague, .HotItem-img`;
   const EDITOR = '[contenteditable="true"], .RichText--editable, .Editable, .DraftEditor-root';
   const AUTH = '.SignFlow, .SignContainer, .SignModal, .LoginModal, [class*="Captcha"], [class*="captcha"], [class*="yidun"], [class*="geetest"]';
@@ -309,7 +310,15 @@
   }
   function sourceURL(img) {
     // The page's src can still be a transparent lazy-load placeholder.
-    const values=imageWarning(img)?[img.getAttribute('data-original'),img.getAttribute('data-thumbnail')]:[img.getAttribute('data-original'), img.getAttribute('data-actualsrc'),img.getAttribute('data-src'), img.currentSrc, img.getAttribute('src')];
+    const warning=imageWarning(img);
+    const values=warning?[img.getAttribute('data-original'),img.getAttribute('data-thumbnail')]:[img.getAttribute('data-original'), img.getAttribute('data-actualsrc'),img.getAttribute('data-src'), img.currentSrc];
+    if(!warning&&!/data:/i.test(img.getAttribute('srcset')||''))for(const candidate of (img.getAttribute('srcset')||'').split(',')) {
+      const value=candidate.trim().split(/\s+/)[0];
+      // A detached question-detail copy has no currentSrc. Keep a declared
+      // network candidate before removing srcset from that read-only copy.
+      if(value && !/^data:/i.test(value))values.push(value);
+    }
+    if(!warning)values.push(img.getAttribute('src'));
     for (const value of values) {
       if (!value) continue;
       try {
@@ -328,7 +337,7 @@
     const figure=img.closest('figure');
     const direct=figure?.querySelector('figcaption');
     if(direct?.textContent.trim())return direct;
-    const boundary=img.closest('.RichText,.ztext,.zd-card-body,.zd-reading-fallback,.RichContent-inner,.zd-comment-body,.CommentItem-content,.CommentV2-content,.QuestionHeader-detail,.QuestionRichText')||boundaryOverride;
+    const boundary=img.closest(`${QUESTION_BODY},.RichText,.ztext,.zd-card-body,.zd-reading-fallback,.RichContent-inner,.zd-comment-body,.CommentItem-content,.CommentV2-content,.QuestionHeader-detail,.QuestionRichText`)||boundaryOverride;
     if(!boundary)return null;
     let block=figure || img,next;
     for(;;){next=block.nextElementSibling;while(next?.matches('.zd-image-warning-mask'))next=next.nextElementSibling;if(next||!block.parentElement||block.parentElement===boundary)break;block=block.parentElement;}
@@ -423,7 +432,7 @@
       // Modern covers use unnamed sizing divs. Collapse image-only shells while
       // retaining any surrounding link and every caption/text node.
       while (source.parentElement?.matches('div, span') &&
-        !source.parentElement.matches(`${CONTENT}, .Post-Main, .Post-Header, .zd-title-media-line, .RichContent-inner, .CommentItem-content, .CommentV2-content, .PinItem-content`) &&
+        !source.parentElement.matches(`${CONTENT}, ${QUESTION_BODY}, .Post-Main, .Post-Header, .zd-title-media-line, .RichContent-inner, .CommentItem-content, .CommentV2-content, .PinItem-content`) &&
         source.parentElement.children.length === 1 && !source.parentElement.textContent.trim()) {
         source = source.parentElement;
       }
@@ -457,7 +466,7 @@
 
   function mediaShell(owner) {
     let source=owner;
-    const boundary=`${CONTENT}, .ZvideoItem, .RichContent-inner, .CommentItem-content, .CommentV2-content, .PinItem-content, .zd-card-body, .zd-reading-fallback`;
+    const boundary=`${CONTENT}, ${QUESTION_BODY}, .ZvideoItem, .RichContent-inner, .CommentItem-content, .CommentV2-content, .PinItem-content, .zd-card-body, .zd-reading-fallback`;
     while(source.parentElement?.matches('div,span,a,section') && !source.parentElement.matches(boundary)) {
       const parent=source.parentElement;
       if(parent.children.length===1 && parent.textContent.trim()===source.textContent.trim()) {source=parent;continue;}
@@ -740,7 +749,7 @@
           continue;
         }
       }
-      let boundary = state.source.parentElement?.closest('.RichText, .ztext, .zd-card-body, .zd-reading-fallback, .zd-comment-body, .CommentItem-content, .CommentV2-content, .PinItem-content, .RichContent-inner, .QuestionHeader-detail, .QuestionRichText') || state.source.parentElement;
+      let boundary = state.source.parentElement?.closest(`${QUESTION_BODY}, .RichText, .ztext, .zd-card-body, .zd-reading-fallback, .zd-comment-body, .CommentItem-content, .CommentV2-content, .PinItem-content, .RichContent-inner, .QuestionHeader-detail, .QuestionRichText`) || state.source.parentElement;
       // A paragraph cannot contain the owned fallback paragraph. It is a flow
       // block within its reading container, even when native comment markup
       // puts its content class on each individual paragraph.
@@ -1204,7 +1213,7 @@
       if(!root.matches('.zd-title-media-line,.zd-title-native-source,.zd-title-media-duplicate,.zd-title-leading-source'))queue(root);
     }
   }};
-  globalThis.__ZD_IMAGE_LABEL__={describe(image,{boundary}={}){
+  globalThis.__ZD_IMAGE_LABEL__={sourceURL,describe(image,{boundary}={}){
     if(!image?.matches('img'))return null;
     const description=captionFor(image,boundary),caption=description.text,warning=imageWarning(image);
     return {caption,captionNode:description.caption||null,warning,displayText:(warning?WARNING_PREFIX:'')+caption};

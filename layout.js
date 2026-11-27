@@ -79,16 +79,88 @@
     }
   }
 
+  let commentHoverAnchor = null;
+  const commentUserPopovers = new Map();
+  const commentUserPopoverStates = new WeakMap();
+  const peoplePath = node => {
+    try { const url=new URL(node?.getAttribute('href')||'',location.href);return /^\/people\/[^/]+\/?$/.test(url.pathname)?url.pathname.replace(/\/$/,''):null; } catch { return null; }
+  };
+  function commentUserPopoverSurface(node) {
+    // A matching profile URL also occurs in ordinary profile/page content.
+    // Only an actual floating shell or an explicit native hover-card surface
+    // may replace its presentation; page and comment layout are boundaries.
+    if(node.closest('.ProfileHeader,.Profile-main,.Profile-mainColumn,.QuestionHeader,'+READING))return null;
+    let semantic=null;
+    for(let surface=node,depth=0;surface&&surface!==document.body&&depth<7;surface=surface.parentElement,depth++) {
+      if(surface.matches('main,article,.App-main,.QuestionPage,.Question-main,.AnswerItem,.Post-Main,.zd-comment-item,.zd-comments-scope,.Comments-container,.CommentsV2,.Modal-content,[role="dialog"]'))return semantic;
+      if(surface.matches('.Popover-content,.Tooltip-content,[role="tooltip"],.HoverCard,.Hovercard,.UserHoverCard,.UserPopover-card'))semantic=surface;
+      if(/^(?:fixed|absolute)$/.test(getComputedStyle(surface).position))return surface;
+    }
+    return semantic;
+  }
+  function positionCommentUserPopover(popover,state) {
+    if(!popover.isConnected||!state.anchor.isConnected){commentUserPopovers.delete(popover);return;}
+    const style=getComputedStyle(popover);
+    if(popover.hidden||style.display==='none'||style.visibility==='hidden'){commentUserPopovers.delete(popover);return;}
+    const rect=state.anchor.getBoundingClientRect(),box=popover.getBoundingClientRect();
+    if(!rect.width||!rect.height||!box.width||!box.height){commentUserPopovers.delete(popover);return;}
+    commentUserPopovers.set(popover,state);
+    const left=Math.max(8,Math.min(rect.left,innerWidth-box.width-8));
+    const top=Math.max(8,Math.min(rect.bottom+8,innerHeight-box.height-8));
+    for(const [name,value] of [['left',left],['top',top]])if(popover.style.getPropertyValue('--zd-user-'+name)!==value+'px')popover.style.setProperty('--zd-user-'+name,value+'px');
+  }
+  function compactCommentUserPopover(popover) {
+    const anchor=commentHoverAnchor;
+    if(!anchor?.isConnected||popover.matches('.zd-owned-user-popover')||popover.closest('.zd-comment-user-view'))return;
+    if(commentUserPopoverSurface(popover)!==popover)return;
+    if(!popover.matches('.Popover-content,.Tooltip-content,[role="tooltip"],.HoverCard,.Hovercard,.UserCard,.UserPopover-card,.UserHoverCard')&&![...popover.querySelectorAll('button,[role="button"]')].some(button=>isFollowOrMessage(label(button))))return;
+    const key=peoplePath(anchor),links=[...popover.querySelectorAll('a[href*="/people/"]')].filter(link=>!link.closest('.zd-comment-user-view'));
+    const name=links.find(link=>peoplePath(link)===key&&text(link));
+    if(!name)return;
+    let state=commentUserPopoverStates.get(popover);
+    if(!state){
+      const view=document.createElement('div');view.className='zd-owned-user-popover zd-comment-user-view';
+      const photo=document.createElement('img');photo.className='zd-keep-avatar';
+      const content=document.createElement('div'),title=document.createElement('a'),headline=document.createElement('div');headline.className='zd-owned-user-headline';
+      content.append(title,headline);view.append(photo,content);popover.append(view);state={view,photo,title,headline,anchor};commentUserPopoverStates.set(popover,state);
+    }
+    const native=selector=>[...popover.querySelectorAll(selector)].filter(node=>!node.closest('.zd-comment-user-view'));
+    const photo=native(AVATARS+', img').find(node=>!node.closest('button')&&!node.matches('.emoji,[data-emoji]'));
+    const detailNode=node=>isLeafLabel(node)&&!node.closest('a,button,[role="button"],.NumberBoard')&&text(node)&&text(node)!==text(name)&&!(/^(?:回答|文章|关注者|关注了|粉丝|获赞|获赞同|获赞数|关注数|[\d,.万亿]+)$/.test(text(node)))&&!!(name.compareDocumentPosition(node)&Node.DOCUMENT_POSITION_FOLLOWING);
+    const headline=native('.MemberPopover-headline,.MemberPopover-bio,.UserHoverCard-headline,.UserPopover-headline,.AuthorInfo-detail,[class*="headline"],[class*="signature"],[class*="description"]')[0]||native('p,div,span').find(detailNode);
+    state.anchor=anchor;
+    if(state.title.href!==name.href)state.title.href=name.href;if(state.title.textContent!==text(name))state.title.textContent=text(name);
+    const detail=text(headline);if(state.headline.textContent!==detail)state.headline.textContent=detail;if(state.headline.hidden!==!detail)state.headline.hidden=!detail;
+    const src=photo?.currentSrc||photo?.getAttribute('src');if(state.photo.hidden!==!src)state.photo.hidden=!src;
+    if(src&&state.photo.getAttribute('src')!==src)state.photo.src=src;if(state.photo.alt!==text(name))state.photo.alt=text(name);
+    for(const child of popover.children)if(child!==state.view&&!child.classList.contains('zd-comment-user-native'))child.classList.add('zd-comment-user-native');
+    if(!popover.classList.contains('zd-comment-user-popover'))popover.classList.add('zd-comment-user-popover');positionCommentUserPopover(popover,state);
+  }
   function userPopovers(root) {
-    const candidates = new Set(find(root, POPOVER));
+    const candidates = new Set(find(root, POPOVER+',.zd-comment-user-popover'));
+    for(const popover of commentUserPopovers.keys())if(!popover.isConnected)commentUserPopovers.delete(popover);else if(popover===root||popover.contains(root))candidates.add(popover);
     for (const node of find(root, '.Popover-content, .Tooltip-content, [role="tooltip"]')) {
       if (node.querySelector('a[href*="/people/"]') && node.querySelector(AVATARS)) candidates.add(node);
+    }
+    // Modern user cards use generated class names. Match the currently hovered
+    // comment's profile URL plus native Follow/Message controls, never prose.
+    if(commentHoverAnchor?.isConnected&&root!==document.body)for(const link of find(root,'a[href*="/people/"]')) {
+      if(peoplePath(link)!==peoplePath(commentHoverAnchor)||link.closest('.zd-comment-user-view,.zd-owned-user-popover,'+READING))continue;
+      for(let node=link.parentElement,depth=0;node&&node!==document.body&&depth<7;node=node.parentElement,depth++) {
+        if(node.matches('.zd-comment-item,.zd-comments-scope,.CommentItem,.CommentV2,.Modal-content,[role="dialog"],.QuestionHeader,.AnswerItem,.Post-Main'))break;
+        if([...node.querySelectorAll('button,[role="button"]')].some(button=>isFollowOrMessage(label(button)))) {
+          const surface=commentUserPopoverSurface(node);
+          if(surface)candidates.add(surface);break;
+        }
+      }
     }
     for (const popover of candidates) {
       popover.classList.add('zd-user-popover');
       keepAvatars(popover);
       pruneUserButtons(popover);
     }
+    const surfaces=new Set([...candidates].filter(node=>!node.matches('.zd-owned-user-popover')).map(commentUserPopoverSurface).filter(Boolean));
+    for(const popover of surfaces)if(![...surfaces].some(parent=>parent!==popover&&parent.contains(popover)))compactCommentUserPopover(popover);
   }
 
   function badges(root) {
@@ -1771,9 +1843,12 @@
       label.className='zd-question-probe-media';media.replaceWith(label);
     }
     else for(const image of template.content.querySelectorAll('img')) {
-      if(!image.getAttribute('data-original'))image.setAttribute('data-original',image.getAttribute('src')||'');
+      const source=globalThis.__ZD_IMAGE_LABEL__?.sourceURL(image);
+      if(source)image.setAttribute('data-original',source);
+      else if(!image.getAttribute('data-original')&&!image.getAttribute('data-actualsrc')&&!image.getAttribute('data-src')&&!image.getAttribute('srcset')&&image.getAttribute('src'))image.setAttribute('data-original',image.getAttribute('src'));
       if(!/equation\?/.test(image.getAttribute('src')||''))image.removeAttribute('src');
-      image.removeAttribute('srcset');image.removeAttribute('loading');
+      if(source||image.getAttribute('data-original')||image.getAttribute('data-actualsrc')||image.getAttribute('data-src'))image.removeAttribute('srcset');
+      image.removeAttribute('loading');
     }
     if(!measure)for(const video of template.content.querySelectorAll('video,audio')) {
       video.preload='none';video.removeAttribute('autoplay');
@@ -3000,6 +3075,13 @@
       if (record.type === 'attributes') {
         searchStateMutation(record);
         if(headerSearchMutation(record))continue;
+        // Native hover positioning/open state can change without mounting new
+        // children. Reconcile that small popup rather than the comments list.
+        if(record.target.matches('.zd-comment-user-popover')&&['class','style','hidden','aria-hidden'].includes(record.attributeName)){
+          const native=value=>record.attributeName==='class'?String(value||'').split(/\s+/).filter(name=>name&&!name.startsWith('zd-')).sort().join(' '):record.attributeName==='style'?String(value||'').replace(/--zd-user-(?:left|top)\s*:[^;]*(?:;|$)/g,'').replace(/\s+/g,' ').trim():value;
+          if(record.target.hidden||record.target.getAttribute('aria-hidden')==='true'||getComputedStyle(record.target).display==='none')commentUserPopovers.delete(record.target);
+          if(native(record.oldValue)!==native(record.target.getAttribute(record.attributeName)))queue(record.target);continue;
+        }
         if (record.attributeName === 'class') {
           const nativeClasses = value => String(value || '').split(/\s+/).filter(name => name && !name.startsWith('zd-')).sort().join(' ');
           const creation = record.target.closest(CREATION_OWNED), previouslyOwned = /\bzd-creation-declaration(?:-row|-group|-popup)?\b/.test(record.oldValue || '');
@@ -3035,13 +3117,22 @@
   document.addEventListener('focusin', event => { if (event.target.matches?.('.SearchBar input, .zd-search-root input')) queue(document.body); }, {passive:true});
   document.addEventListener('focusout', event => { if (event.target.matches?.('.SearchBar input, .zd-search-root input')) queue(document.body); }, {passive:true});
   document.addEventListener('click', event => { if (event.target.matches?.('.SearchBar input, .zd-search-root input')) queue(document.body); }, {passive:true});
+  const trackCommentUserAnchor=event=>{
+    const anchor=event.target.closest?.('a[href*="/people/"]');
+    if(!anchor?.closest('.zd-comment-head')||anchor.closest('.zd-comment-user-view')||!peoplePath(anchor))return;
+    commentHoverAnchor=anchor;
+    for(const popover of commentUserPopovers.keys())userPopovers(popover);
+  };
+  document.addEventListener('pointerover',trackCommentUserAnchor,{capture:true,passive:true});
+  document.addEventListener('focusin',trackCommentUserAnchor,{capture:true,passive:true});
   window.addEventListener('popstate', () => queue(document.body));
   window.navigation?.addEventListener('currententrychange', () => queue(document.body));
   window.addEventListener('resize', measureHeaders, {passive:true});
   window.addEventListener('resize', () => commentReplyLayouts(document.body), {passive:true});
+  window.addEventListener('resize', () => {for(const [popover,state] of commentUserPopovers)positionCommentUserPopover(popover,state);}, {passive:true});
   window.addEventListener('scroll', () => {
-    if ((!questionHeaders.size && !searchDropdowns.size) || measureFrame) return;
-    measureFrame = requestAnimationFrame(() => {measureFrame = 0; measureHeaders();});
+    if ((!questionHeaders.size && !searchDropdowns.size && !commentUserPopovers.size) || measureFrame) return;
+    measureFrame = requestAnimationFrame(() => {measureFrame = 0; measureHeaders();for(const [popover,state] of commentUserPopovers)positionCommentUserPopover(popover,state);});
   }, {passive:true, capture:true});
   // Run synchronously once so content.js can recognize avatar exceptions before
   // its first image pass. Later pages and popovers are handled incrementally.
