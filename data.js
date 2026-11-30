@@ -45,11 +45,14 @@
   }
   function identity(card) {
     let id='',kind='',question='';
+    const foreign='.Comments-container,.CommentsV2,.CommentListV2,.CommentList,.CommentsForOia,.CommentItem,.CommentV2,.CommentContent,.CommentItem-content,.CommentV2-content,.zd-comments-scope,.zd-comment-item,.zd-comment-body,[data-comment-id],.Modal,.Modal-content,[role="dialog"],[role="tooltip"],.Popover-content,.RichText,.ztext,.zd-card-body,.zd-card-summary,.zd-reading-fallback,.LinkCard,.LinkCardV2,.RichText-LinkCard,.zd-link-embed,blockquote,pre,code,[contenteditable="true"],.Editable';
+    const primary='.AnswerItem,.ArticleItem,.PinItem,.Post-Main,.ZvideoItem';
+    const own = node => !node.closest(foreign) && (!card.contains(node) || node === card || !node.closest(primary) || node.closest(primary) === card);
     const nodes=[];
     for (let node=card,depth=0;node && depth<4;node=node.parentElement,depth++) nodes.push(node);
     nodes.push(...card.querySelectorAll('[data-zop], [data-za-extra-module]'));
     for (const node of nodes) {
-      if (node.closest('.CommentItem, .CommentV2, .zd-comments-scope')) continue;
+      if (!own(node)) continue;
       const raw=node.getAttribute('data-zop');
       if (raw) try {
         const item=JSON.parse(raw); const type=kindOf(item.type);
@@ -65,7 +68,7 @@
     }
     let detail='';
     for (const anchor of card.querySelectorAll('a[href], [itemprop="url"][content]')) {
-      if (anchor.closest('.RichText, .ztext, .CommentItem, .CommentV2')) continue;
+      if (!own(anchor)) continue;
       try {
         const url=new URL(anchor.href || anchor.getAttribute('content'),location.href);
         if(!['www.zhihu.com','zhihu.com','zhuanlan.zhihu.com','localhost','127.0.0.1'].includes(url.hostname))continue;
@@ -83,7 +86,7 @@
       const found=location.pathname.match(/^\/p\/(\d+)/);
       if(found) {id=found[1];kind='article';detail=location.href;}
     }
-    if (!question) question=card.querySelector('.ContentItem-title a')?.pathname.match(/^\/question\/(\d+)/)?.[1] || '';
+    if (!question) question=[...card.querySelectorAll('.ContentItem-title a')].find(own)?.pathname.match(/^\/question\/(\d+)/)?.[1] || '';
     if(kind==='answer' && !detail && question) detail=new URL(`/question/${question}/answer/${id}`,'https://www.zhihu.com').href;
     if(kind==='article' && !detail) detail=`https://zhuanlan.zhihu.com/p/${id}`;
     return {id,kind,question,detail,key:kind && id ? `${kind}:${id}` : ''};

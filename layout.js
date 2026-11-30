@@ -817,157 +817,100 @@
       let state = commentStates.get(item);
       if (!state) { state = {footers:new Set()}; commentStates.set(item, state); }
       state.bodies=bodies;
-      for(const footer of item.querySelectorAll('.zd-comment-metadata-source'))if(ownCommentNode(footer,item) && !commentBodies(footer).length)state.footers.add(footer);
-      for (const footer of state.footers) {
-        if (footer.dataset.zdCommentFooterOwned === 'true') footer.classList.remove('zd-layout-hidden');
+      // React owns the native header/footer children. Reparenting a timestamp,
+      // relation or reaction makes a later native reply-list commit remove it
+      // from the wrong parent. Keep the complete native tree in place and make
+      // only its bounded layout paths transparent to the floor's flex layout.
+      const desired=new Map(),mark=(node,name)=>{
+        if(!desired.has(name))desired.set(name,new Set());
+        desired.get(name).add(node);
+        if(!node.classList.contains(name))node.classList.add(name);
+      };
+      mark(item,'zd-comment-inplace-item');
+      for(const footer of state.footers) {
+        if(footer.dataset.zdCommentFooterOwned==='true')footer.classList.remove('zd-layout-hidden');
         footer.classList.remove('zd-comment-empty-footer');
         delete footer.dataset.zdCommentFooterOwned;
       }
-      let head = state.head?.isConnected && item.contains(state.head) && state.head.contains(name) ? state.head : name.closest('.CommentItem-meta, .CommentV2-meta, .CommentItem-header, .CommentV2-header');
-      if (!head || !item.contains(head) || head === item) {
-        head = name.parentElement;
-        for (let parent = head.parentElement; parent && parent !== item; parent = parent.parentElement) {
-          if (!ownCommentNode(parent, item) || commentBodies(parent).length || text(parent).length > 240) break;
-          head = parent;
+      state.footers=new Set();
+      const author=name.closest('.UserLink') || name;
+      let head=state.head?.isConnected && item.contains(state.head) && state.head.contains(author) ? state.head : name.closest('.CommentItem-meta,.CommentV2-meta,.CommentItem-header,.CommentV2-header');
+      if(!head || !item.contains(head) || head===item || bodies.some(body=>head.contains(body))) {
+        head=author.parentElement;
+        for(let parent=head?.parentElement;parent && parent!==item;parent=parent.parentElement) {
+          if(!ownCommentNode(parent,item) || commentBodies(parent).length || text(parent).length>240)break;
+          head=parent;
         }
       }
-      if (!head || head === item) {
-        head = document.createElement('div'); head.className = 'zd-comment-head';
-        bodies[0].before(head); head.append(name.closest('.UserLink') || name);
+      // A completely flat schema has no separate native header to move into.
+      // Its existing author remains a header cell, rather than being wrapped.
+      if(!head || head===item || bodies.some(body=>head.contains(body)))head=author;
+      mark(head,'zd-comment-head');mark(author,'zd-comment-author');state.head=head;
+      if(head===author) {
+        mark(item,'zd-comment-flat-head');
+        for(const role of item.querySelectorAll('span,div,a'))if(ownCommentNode(role,item) && !role.closest(READING+',.zd-comment-owner-badge,.zd-comment-relation,.zd-comment-reply-to,.UserLink,a[href*="/people/"],button,svg') && !author.contains(role) && isLeafLabel(role) && /^(?:作者|答主|楼主)$/.test(text(role)))mark(role,'zd-comment-flat-role');
       }
-      head.classList.add('zd-comment-head');
-      for(const old of head.querySelectorAll('.zd-comment-head'))if(ownCommentNode(old,item))old.classList.remove('zd-comment-head');
-      state.head = head;
-      const author = name.closest('.UserLink') || name;
-      author.classList.add('zd-comment-author');
-      for (let node = author.parentElement; node && node !== head; node = node.parentElement) {
-        if (!node.matches('.Popover, .MemberPopover, .UserPopover, .UserLink')) node.classList.add('zd-comment-head-path');
-      }
-      if (!state.meta?.isConnected || !item.contains(state.meta)) {
-        const existing=[...head.querySelectorAll('.zd-comment-meta')].filter(node=>ownCommentNode(node,item));
-        state.meta = existing.findLast(node=>node.childNodes.length) || existing[0] || document.createElement('span'); state.meta.className = 'zd-comment-meta';
-      }
-      if (state.meta.parentElement!==head) head.append(state.meta);
-      // Reply-to names belong to this floor's left metadata group. Keep their
-      // native arrow and profile links together, without capturing child floors.
       const relations=new Set();
-      for (const target of item.querySelectorAll('a[href*="/people/"]')) {
-        if (!ownCommentNode(target, item) || author.contains(target) || target.closest(READING) || !text(target)) continue;
-        const targetName = target.closest('.UserLink') || target;
-        let relation = targetName;
-        for (let parent = relation.parentElement, depth = 0; parent && parent !== head && parent !== item && depth < 3; parent = parent.parentElement, depth++) {
-          if (parent.contains(author) || parent.contains(state.meta) || commentBodies(parent).length || parent.querySelector(ACTION_CONTROL + ', time, [datetime], .CommentItem-time, .CommentV2-time') || text(parent).length > 120 || /(?:IP\s*属地|\d+\s*(?:分钟|小时|天)\s*前|\d{1,2}[-/.月]\d{1,2})/.test(text(parent))) break;
-          if (parent.querySelectorAll('a[href*="/people/"]').length !== 1) break;
-          relation = parent;
+      for(const target of item.querySelectorAll('a[href*="/people/"]')) {
+        if(!ownCommentNode(target,item) || author.contains(target) || target.closest(READING) || !text(target))continue;
+        const targetName=target.closest('.UserLink') || target;
+        let relation=targetName;
+        for(let parent=relation.parentElement,depth=0;parent && parent!==head && parent!==item && depth<3;parent=parent.parentElement,depth++) {
+          if(parent.contains(author) || commentBodies(parent).length || parent.querySelector(ACTION_CONTROL+', time,[datetime],.CommentItem-time,.CommentV2-time') || text(parent).length>120 || /(?:IP\s*属地|\d+\s*(?:分钟|小时|天)\s*前|\d{1,2}[-/.月]\d{1,2})/.test(text(parent)))break;
+          if(parent.querySelectorAll('a[href*="/people/"]').length!==1)break;
+          relation=parent;
         }
-        targetName.classList.add('zd-comment-reply-to');
-        relation.classList.add('zd-comment-relation');
-        relations.add(relation);
+        mark(targetName,'zd-comment-reply-to');mark(relation,'zd-comment-relation');relations.add(relation);
       }
-      // Reconcile the complete relation group from its end. Requiring every
-      // relation to sit immediately before meta would move A/B on every pass.
-      let relationCursor=state.meta;
-      for(const relation of [...relations].reverse())if(!head.contains(relation) || relation.parentElement===head) {
-        if(relation.parentElement!==head || relation.nextElementSibling!==relationCursor)head.insertBefore(relation,relationCursor);
-        relationCursor=relation;
+      const controls=commentControls(item),likes=controls.filter(commentLike),menus=controls.filter(moreControl);
+      const times=commentTimes(item),metadataSeeds=new Set(times);
+      for(const time of times)for(const sibling of time.parentElement.children)if(ownCommentNode(sibling,item) && !sibling.closest(READING) && !sibling.querySelector(ACTION_CONTROL) && (COMMENT_IP.test(text(sibling)) || /^[·•]$/.test(text(sibling))))metadataSeeds.add(sibling);
+      for(const like of likes) {
+        let reaction=like;
+        const parent=like.parentElement,value=metadataText(parent).replace(/[△▲▽▼♡♥❤👍]/gu,'').trim();
+        if(parent!==item && parent!==head && !head.contains(parent) && !commentBodies(parent).length && commentControls(parent).length===1 && /^(?:(?:取消)?(?:喜欢|点赞|赞同|赞))?\s*[\d,.万]*$/.test(value))reaction=parent;
+        mark(reaction,'zd-comment-like');metadataSeeds.add(reaction);
       }
-      for(const relation of relations) {
-        for (let node = relation.parentElement; node && node !== head; node = node.parentElement) {
-          if (!node.matches('.Popover, .MemberPopover, .UserPopover, .UserLink')) node.classList.add('zd-comment-head-path');
+      for(const menu of menus) {
+        let action=menu.closest('.Popover') || menu;
+        if(!ownCommentNode(action,item) || action.contains(head) || action.querySelector(COMMENT_ITEM+',.RichText,.ztext,.CommentItem-content,.CommentV2-content'))action=menu;
+        mark(action,'zd-comment-menu');mark(action,'zd-comment-tools');metadataSeeds.add(action);
+      }
+      const metadataRoots=new Set();
+      for(const seed of metadataSeeds) {
+        let field=seed;
+        for(let parent=seed.parentElement,depth=0;parent && parent!==item && parent!==head && depth<5;parent=parent.parentElement,depth++) {
+          if(!ownCommentNode(parent,item) || parent.contains(author) || bodies.some(body=>parent.contains(body)) || parent.querySelector(COMMENT_ITEM) || [...relations].some(relation=>parent.contains(relation)))break;
+          // A reply-list entry is a sibling of metadata, not part of its row.
+          if([...parent.querySelectorAll('button,a,[role="button"]')].some(control=>/^(?:展开(?:其他|其余)?|查看(?:全部)?)\s*[\d,]+\s*条?\s*(?:回复|评论)$/.test(replyLabel(control))))break;
+          field=parent;
         }
+        metadataRoots.add(field);
       }
-      commentReadCache=newCommentReadCache();
-      const controls = commentControls(item);
-      const likes = controls.filter(commentLike);
-      const menus = controls.filter(moreControl);
-      // React can replace the original footer after voting or loading replies.
-      // Prefer its fresh controls over earlier nodes borrowed into our header.
-      const like = likes.find(node => !node.closest('.zd-comment-like')) || likes[0];
-      const menu = menus.find(node => !node.closest('.zd-comment-tools')) || menus[0];
-      const sources = new Set();
-      const times = commentTimes(item);
-      const freshTime = times.find(node => !state.meta.contains(node));
-      const time = freshTime || times[0];
-      if (freshTime) for (const old of [...state.meta.childNodes]) {
-        if (!(old instanceof Element) || !old.matches('.zd-comment-like')) old.remove();
+      const meta=outerCommentScopes(metadataRoots);
+      for(const field of meta) {
+        mark(field,'zd-comment-meta');mark(field,'zd-comment-metadata-source');state.footers.add(field);
+        if([...metadataSeeds].filter(seed=>field.contains(seed)).length>1)mark(field,'zd-comment-meta-group');
       }
-      if (time) {
-        sources.add(time);
-        const field = time.parentElement;
-        for (const node of field.children) {
-          if (node === time || !ownCommentNode(node, item) || node.closest(READING) || node.querySelector(ACTION_CONTROL)) continue;
-          if (COMMENT_IP.test(text(node)) || /^[·•]$/.test(text(node))) sources.add(node);
-        }
-      }
-      // Region text is data in the native time/reaction row, not a closed list
-      // of country names. Read compact fields from that row only, so a country
-      // mentioned in the comment itself remains ordinary body text.
-      const metadataFields=new Set([...state.footers].filter(node=>node.isConnected));
-      for(let field=time?.parentElement,depth=0;field && field!==item && field!==state.meta && depth<3;field=field.parentElement,depth++) {
-        if(commentBodies(field).length)break;
-        metadataFields.add(field);
-        if(field===head || field.contains(author))break;
-      }
-      function regionField(node) {
-        const element=node instanceof Element?node:node.parentElement;
-        const value=text(node).replace(/^[·•]\s*|\s*[·•]$/g,'').trim();
-        if(!element || !value || value.length>30 || !ownCommentNode(element,item) || element.closest(READING+', '+AUTH+', .zd-comment-like,.zd-comment-tools,.zd-comment-author,.zd-comment-relation,.zd-image-placeholder,.zd-media-line,button,a,[role="button"],svg,time,[datetime],.zd-badge-source,.zd-layout-hidden') || (node instanceof Element && (element.querySelector('svg,button,a,[role="button"],img') || !isLeafLabel(node))))return false;
-        return !COMMENT_TIME.test(value) && !/^[\d,.万亿\s·•△▲▽▼♡♥❤👍]+$/.test(value) && !/^(?:取消)?(?:喜欢|点赞|赞同|赞|回复|分享|更多|更多操作|举报|删除|热评|收起评论|查看全部.*|展开.*)$/.test(value);
-      }
-      for(const field of metadataFields) {
-        for(const node of field.querySelectorAll('span,div,p'))if(regionField(node))sources.add(node);
-        for(const node of field.childNodes)if(node.nodeType===Node.TEXT_NODE && regionField(node))sources.add(node);
-      }
-      for (const node of item.querySelectorAll('.CommentItem-ipInfo, .CommentV2-ipInfo, .CommentItem-region, .CommentV2-region')) if (ownCommentNode(node, item) && !node.closest(READING)) sources.add(node);
-      function rememberFooter(node) {
-        for (let parent = node.parentElement; parent && parent !== item && parent !== head; parent = parent.parentElement) {
-          if (head.contains(parent) || commentBodies(parent).length || parent.querySelector('a[href*="/people/"]')) break;
-          parent.classList.add('zd-comment-metadata-source');
-          state.footers.add(parent);
+      state.meta=meta[0] || null;state.tools=menus[0] || null;
+      const badges=[...item.querySelectorAll('.zd-comment-owner-badge[data-zd-owned="true"]')].filter(node=>ownCommentNode(node,item));
+      const cells=new Set([author,...meta,...bodies,...relations,...badges]);
+      const paths=new Set();
+      for(const cell of cells) {
+        for(let node=cell.parentElement;node && node!==item;node=node.parentElement) {
+          if(node.matches(COMMENT_ITEM) && node!==item)break;
+          paths.add(node);
         }
       }
-      for (const node of item.querySelectorAll('.CommentItem-footer, .CommentV2-footer, .CommentItem-actions, .CommentV2-actions')) {
-        if (ownCommentNode(node, item) && !commentBodies(node).length && !node.querySelector('a[href*="/people/"]')) { node.classList.add('zd-comment-metadata-source'); state.footers.add(node); }
+      for(const node of paths)mark(node,node.matches('.Popover,.MemberPopover,.UserPopover,.UserLink,a,button,[role="button"],[role="link"]')?'zd-comment-inplace-flow':'zd-comment-inplace-path');
+      // Unselected siblings (nested replies, reply entries, native badges) keep
+      // their own trees and occupy full-width rows after the comment body.
+      for(const parent of [item,...paths])for(const child of parent.children) {
+        if(cells.has(child) || paths.has(child) || [...cells].some(cell=>child.contains(cell)))continue;
+        mark(child,'zd-comment-inplace-tail');
       }
-      for (const control of controls) rememberFooter(control);
-      for (const source of [...sources].sort((a,b)=>a===b?0:(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1))) {
-        if (state.meta.contains(source)) continue;
-        rememberFooter(source);
-        state.meta.append(source);
-      }
-      if (like || menu) {
-        if (!state.tools?.isConnected || !item.contains(state.tools)) {
-          const existing=[...head.querySelectorAll('.zd-comment-tools')].filter(node=>ownCommentNode(node,item));
-          state.tools = existing.findLast(node=>node.childNodes.length) || existing[0] || document.createElement('span'); state.tools.className = 'zd-comment-tools';
-        }
-        if (state.tools.parentElement!==head || state.tools!==head.lastElementChild) head.append(state.tools);
-        if (like) {
-          let reaction = like.closest('.zd-comment-like') || like;
-          const parent = like.parentElement;
-          const reactionText = metadataText(parent).replace(/[△▲▽▼♡♥❤👍]/gu, '').trim();
-          if (reaction === like && parent !== item && parent !== head && parent !== state.tools && !head.contains(parent) && commentControls(parent).length === 1 && /^(?:(?:取消)?(?:喜欢|点赞|赞同|赞))?\s*[\d,.万]*$/.test(reactionText)) reaction = parent;
-          rememberFooter(reaction);
-          reaction.classList.add('zd-comment-like');
-          for (const old of item.querySelectorAll('.zd-comment-like')) if (ownCommentNode(old, item) && old !== reaction) old.remove();
-          if (reaction.parentElement !== state.meta || reaction !== state.meta.lastElementChild) state.meta.append(reaction);
-        }
-        if (menu) {
-          let action = menu.closest('.Popover') || menu;
-          if (!ownCommentNode(action, item) || action.contains(head) || action.querySelector('.zd-comment-item, .CommentItem, .CommentV2, .RichText, .ztext, .CommentItem-content, .CommentV2-content')) action = menu;
-          rememberFooter(action);
-          action.classList.add('zd-comment-menu');
-          for (const old of state.tools.querySelectorAll(':scope > .zd-comment-menu')) if (old !== action) old.remove();
-          if (action.parentElement !== state.tools || action !== state.tools.lastElementChild) state.tools.append(action);
-        }
-      }
-      // Old layouts may have moved both native separators before the region.
-      // Collapse adjacent separators and leave the reaction as the final field.
-      let previousSeparator=false;
-      for(const node of [...state.meta.childNodes]) {
-        const separator=/^[\s·•]+$/.test(node.textContent||'');
-        if(separator && previousSeparator)node.remove();
-        else if((node.textContent||'').trim())previousSeparator=separator;
-      }
+      for(const [name,nodes]of state.inPlaceMarkers || [])for(const node of nodes)if(!desired.get(name)?.has(node))node.classList.remove(name);
+      state.inPlaceMarkers=desired;
       // Remove native distribution/spacing wrappers as well as floor padding.
       // The site's hashed list shells otherwise keep 40px gaps after the floor
       // itself has become compact. Horizontal nested-reply indentation stays.
@@ -1000,7 +943,6 @@
         if(node.matches(COMMENT_ITEM))break;
         node.classList.add('zd-comment-list-path');
       }
-      for(const extra of head.querySelectorAll('.zd-comment-meta,.zd-comment-tools'))if(extra!==state.meta && extra!==state.tools && !extra.childNodes.length)extra.remove();
       for(const child of [...head.querySelectorAll('div,span,i')].reverse()) {
         child.classList.remove('zd-comment-empty-head');
         if(child===state.meta || child===state.tools || child===author || child.contains(author) || child.contains(state.meta) || (state.tools && child.contains(state.tools)) || child.closest('.zd-comment-meta,.zd-comment-tools,.zd-comment-author,.zd-comment-relation') || child.querySelector('.zd-comment-relation'))continue;

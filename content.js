@@ -26,6 +26,13 @@
   const PAID_MARKERS = '.KfeCollection-PurchaseBtn, .KfeCollection-PurchaseButton, .KfeCollection-PaidAnswerFooter';
   const PAID_LABELS = '.KfeCollection-OrdinaryLabel-content, .KfeCollection-PcCollegeCard-type, .KfeCollection-AnswerTopCard-Container, .KfeCollection-AnswerTopCard-newContainer';
   const ITEM = '.AnswerItem, .ArticleItem, .AnswerCard, .Post-Main, .TopstoryItem, .SearchResult-Card, .List-item';
+  const PAID_COMMENT_ITEM = '.CommentItem,.CommentV2,.zd-comment-item,[data-comment-id],[data-za-detail-view-path-module="CommentItem"]';
+  const PAID_COMMENT_BODY = '.CommentContent,.CommentItem-content,.CommentV2-content,.zd-comment-body';
+  const PAID_COMMENT_SCOPE = PAID_COMMENT_ITEM + ',' + PAID_COMMENT_BODY + ',.Comments-container,.CommentsV2,.CommentListV2,.CommentList,.CommentsForOia,.zd-comments-scope';
+  const PAID_READING = '.RichText,.ztext,.zd-card-body,.zd-card-summary,.zd-reading-fallback';
+  const PAID_OVERLAY = '.Modal,.Modal-content,[role="dialog"],[role="tooltip"],.Popover-content,.zd-annotation-shell';
+  const PAID_IDENTITY = '.UserBadge,.UserLink-badge,.AuthorInfo-badge,.AuthorInfo-badgeText,.Avatar,.UserLink,.AuthorInfo,.zd-comment-author,.zd-comment-meta,.zd-intro';
+  const PAID_PRIMARY = '.AnswerItem,.ArticleItem,.Post-Main';
   const paidIDs = new Set();
   const displayMathStates = new Map();
   const dirtyDisplayMath = new Set();
@@ -44,6 +51,9 @@
   let active = null;
   let preview = null;
   let previewImage = null;
+  let previewStage = null;
+  let previewLoader = null;
+  let previewResizeObserver = null;
   const previewListeners = new WeakSet();
   let pointer = { x: 0, y: 0 };
   let closeTimer;
@@ -935,10 +945,25 @@
     } catch { /* Incomplete SPA JSON is retried when its DOM changes. */ }
   }
 
-  function hidePaidItem(marker) {
+  function hidePaidItem(marker, metadata = false) {
+    if (marker.closest(EDITOR + ',' + AUTH + ',' + PAID_IDENTITY)) return;
+    // A paywall inside a comment is evidence about that floor only. Linked
+    // article IDs and author membership badges are not paid-comment evidence.
+    if (marker.closest(PAID_COMMENT_SCOPE)) {
+      if (metadata) return;
+      const comment = marker.closest(PAID_COMMENT_ITEM) || marker.closest(PAID_COMMENT_BODY);
+      if (comment) { comment.classList.add('zd-paid-hidden'); comment.dataset.zdPaid = 'true'; }
+      return;
+    }
+    if (marker.closest(PAID_OVERLAY + ',' + EMBED + ',blockquote,pre,code') || metadata && marker.closest(PAID_READING)) return;
     const item = marker.closest(ITEM);
     if (!item) return;
-    const row = item.closest('.TopstoryItem, .SearchResult-Card, .List-item, .AnswerCard') || item;
+    let row = item.closest('.TopstoryItem, .SearchResult-Card, .List-item, .AnswerCard') || item;
+    // Search discussion groups can share a painted wrapper. Do not let one
+    // paid answer hide unrelated answers sharing that surface.
+    const peers = [...row.querySelectorAll(PAID_PRIMARY)].filter(node => !node.closest(PAID_COMMENT_SCOPE + ',' + PAID_READING + ',' + PAID_OVERLAY + ',' + EMBED + ',blockquote,pre,code'));
+    if (metadata && !item.matches(PAID_PRIMARY) && peers.length > 1) return;
+    if (peers.some(peer => peer !== item && !item.contains(peer))) row = item;
     row.classList.add('zd-paid-hidden');
     row.dataset.zdPaid = 'true';
   }
@@ -956,6 +981,7 @@
     // Entity IDs catch initial answer cards whose membership badge is omitted.
     if (!paidIDs.size) return;
     for (const item of find(root, `${ITEM}, [data-zop]`)) {
+      if (item.closest(PAID_COMMENT_SCOPE + ',' + PAID_OVERLAY + ',' + PAID_IDENTITY + ',' + PAID_READING + ',' + EMBED + ',blockquote,pre,code,' + EDITOR + ',' + AUTH)) continue;
       const raw = item.getAttribute('data-zop');
       if (raw) {
         try {
@@ -963,17 +989,18 @@
           const kind = String(data.type || '').toLowerCase();
           const id = typeof data.itemId === 'number' && !Number.isSafeInteger(data.itemId)
             ? raw.match(/"itemId"\s*:\s*(\d+)/)?.[1] : data.itemId;
-          if (paidIDs.has(`${kind}:${id}`)) hidePaidItem(item);
+          if (paidIDs.has(`${kind}:${id}`)) hidePaidItem(item, true);
         } catch { /* Unrelated tracking attributes are not content IDs. */ }
       }
       for (const link of item.querySelectorAll('.ContentItem-title a, .SearchItem-title')) {
+        if (link.closest(ITEM) !== item || link.closest(PAID_COMMENT_SCOPE + ',' + PAID_OVERLAY + ',' + PAID_READING + ',' + EMBED + ',blockquote,pre,code')) continue;
         const url = new URL(link.href, location.href);
         const answer = url.pathname.match(/\/answer\/(\d+)/);
         const article = url.hostname === 'zhuanlan.zhihu.com' && url.pathname.match(/^\/p\/(\d+)/);
-        if ((answer && paidIDs.has(`answer:${answer[1]}`)) || (article && paidIDs.has(`article:${article[1]}`))) hidePaidItem(item);
+        if ((answer && paidIDs.has(`answer:${answer[1]}`)) || (article && paidIDs.has(`article:${article[1]}`))) hidePaidItem(item, true);
       }
       const article = location.hostname === 'zhuanlan.zhihu.com' && location.pathname.match(/^\/p\/(\d+)/);
-      if (item.matches('.Post-Main') && article && paidIDs.has(`article:${article[1]}`)) hidePaidItem(item);
+      if (item.matches('.Post-Main') && article && paidIDs.has(`article:${article[1]}`)) hidePaidItem(item, true);
     }
   }
 
@@ -986,7 +1013,14 @@
     }
     previewImage=preview.querySelector('#zd-preview-image') || document.createElement('img');
     previewImage.id='zd-preview-image';previewImage.alt='';previewImage.hidden=false;
-    if(previewImage.parentElement!==preview)preview.append(previewImage);
+    previewStage=preview.querySelector('.zd-preview-stage') || document.createElement('div');
+    previewStage.className='zd-preview-stage';
+    if(previewStage.parentElement!==preview)preview.append(previewStage);
+    if(previewImage.parentElement!==previewStage)previewStage.append(previewImage);
+    previewLoader=previewStage.querySelector('.zd-preview-loader') || document.createElement('div');
+    previewLoader.className='zd-preview-loader';previewLoader.setAttribute('role','status');previewLoader.setAttribute('aria-label','图片加载中');
+    if(!previewLoader.firstElementChild){const spinner=document.createElement('span');spinner.setAttribute('aria-hidden','true');previewLoader.append(spinner);}
+    if(previewLoader.parentElement!==previewStage)previewStage.append(previewLoader);
     // Earlier metadata passes could mistake this owned image for a badge.
     // Restore the preview surface as well as preventing future classification.
     for(const node of [preview,previewImage])node.classList.remove('zd-badge-source','zd-layout-hidden','zd-hidden','zd-image-source','zd-media-source');
@@ -994,6 +1028,49 @@
       preview.addEventListener('pointerenter',()=>clearTimeout(closeTimer));
       preview.addEventListener('pointerleave',scheduleClose);previewListeners.add(preview);
     }
+    if(!previewResizeObserver)previewResizeObserver=new ResizeObserver(()=>{
+      if(!active||!preview.classList.contains('zd-preview-loading')||!previewImage.naturalWidth||!previewImage.naturalHeight||previewImage.currentSrc!==previewImage.getAttribute('src'))return;
+      // Browsers can learn the intrinsic size from the image header before
+      // the download ends. Resize the placeholder without polling the network.
+      active.previewSize={url:previewImage.getAttribute('src'),width:previewImage.naturalWidth,height:previewImage.naturalHeight};
+      sizePreview(previewImage.naturalWidth,previewImage.naturalHeight);
+    });
+  }
+
+  function sizePreview(width,height) {
+    const scale=Math.min(1,Math.max(1,Math.min(768,innerWidth-36))/width,Math.max(1,innerHeight-36)/height);
+    for(const [name,value] of [['width',width*scale],['height',height*scale]]) {
+      const pixels=value+'px';
+      if(previewStage.style.getPropertyValue('--zd-preview-'+name)!==pixels)previewStage.style.setProperty('--zd-preview-'+name,pixels);
+    }
+    positionPreview();
+  }
+
+  function previewSize(state,url) {
+    if(state.previewSize?.url===url)return state.previewSize;
+    const valid=(width,height)=>Number.isFinite(width)&&Number.isFinite(height)&&width>0&&height>0;
+    const nodes=[...new Set([state.img,state.mediaOwner,state.source])].filter(node=>node instanceof Element);
+    for(const node of nodes)if(valid(node.naturalWidth,node.naturalHeight)&&(node.currentSrc||node.getAttribute('src'))===url)return {width:node.naturalWidth,height:node.naturalHeight};
+    for(const [w,h] of [['data-rawwidth','data-rawheight'],['data-width','data-height']]) {
+      for(const node of nodes) {
+        const width=Number(node.getAttribute(w)),height=Number(node.getAttribute(h));
+        if(valid(width,height))return {width,height};
+      }
+    }
+    for(const node of nodes)if(node.naturalWidth>1&&node.naturalHeight>1)return {width:node.naturalWidth,height:node.naturalHeight};
+    for(const node of nodes) {
+      const width=Number(node.getAttribute('width')),height=Number(node.getAttribute('height'));
+      if(valid(width,height))return {width,height};
+    }
+    // Some native excerpts omit size metadata. Reserve space immediately;
+    // the same image's intrinsic-size notification replaces this estimate.
+    return {width:320,height:200};
+  }
+
+  function previewLoading(loading) {
+    preview.classList.toggle('zd-preview-loading',loading);
+    preview.setAttribute('aria-busy',String(loading));
+    if(loading)previewResizeObserver.observe(previewImage);else previewResizeObserver.disconnect();
   }
 
   function positionPreview() {
@@ -1009,23 +1086,35 @@
     preview.style.top = `${Math.max(12, Math.min(top, innerHeight - height - 12))}px`;
   }
 
+  function imagePreviewURL(state) {
+    const value=state.kind?state.previewURL:sourceURL(state.img);
+    if(!value)return '';
+    try{return new URL(value,location.href).href;}catch{return '';}
+  }
+
   function updatePreview() {
     if (!active) return;
-    const url = active.kind ? active.previewURL : sourceURL(active.img);
-    if (!url) { if (preview) preview.hidden = true; return; }
+    const url = imagePreviewURL(active);
+    if (!url) {previewVersion++;if(preview){previewLoading(false);preview.hidden=true;preview.setAttribute('aria-hidden','true');}return;}
     ensurePreview();
     const version = ++previewVersion;
     previewImage.onload = () => {
       if (!active || version !== previewVersion || previewImage.getAttribute('src')!==url || !previewImage.complete || !previewImage.naturalWidth || !previewImage.naturalHeight) return;
+      active.previewSize={url,width:previewImage.naturalWidth,height:previewImage.naturalHeight};
+      previewLoading(false);
+      sizePreview(previewImage.naturalWidth,previewImage.naturalHeight);
       preview.hidden = false;preview.setAttribute('aria-hidden','false');
       positionPreview();
     };
-    previewImage.onerror = () => { if (version === previewVersion) {preview.hidden=true;preview.setAttribute('aria-hidden','true');} };
+    previewImage.onerror = () => { if (version === previewVersion) {previewLoading(false);preview.hidden=true;preview.setAttribute('aria-hidden','true');} };
+    preview.hidden=false;preview.setAttribute('aria-hidden','false');
     if(previewImage.getAttribute('src')===url) {
-      if(previewImage.complete)previewImage.onload();
+      if(previewImage.complete&&previewImage.naturalWidth)previewImage.onload();
+      else if(previewImage.complete)previewImage.onerror();
+      else {const size=previewSize(active,url);sizePreview(size.width,size.height);previewLoading(true);}
       return;
     }
-    preview.hidden = true;preview.setAttribute('aria-hidden','true');
+    const size=previewSize(active,url);sizePreview(size.width,size.height);previewLoading(true);
     previewImage.src = url;
   }
 
@@ -1037,6 +1126,7 @@
       pointer = { x: rect.left, y: rect.bottom };
     }
     if (active !== state) {
+      if(previewImage?.complete&&previewImage.naturalWidth&&previewImage.naturalHeight&&previewImage.getAttribute('src')===imagePreviewURL(state))state.previewSize={url:previewImage.getAttribute('src'),width:previewImage.naturalWidth,height:previewImage.naturalHeight};
       active = state;
       // A previously loaded image must still reopen when hovered again.
       if (previewImage) previewImage.removeAttribute('src');
@@ -1049,7 +1139,8 @@
     clearTimeout(closeTimer);
     active = null;
     previewVersion++;
-    if (preview) {preview.hidden=true;preview.setAttribute('aria-hidden','true');}
+    previewResizeObserver?.disconnect();
+    if (preview) {preview.classList.remove('zd-preview-loading');preview.setAttribute('aria-busy','false');preview.hidden=true;preview.setAttribute('aria-hidden','true');}
   }
   function scheduleClose() { closeTimer = setTimeout(closePreview, 140); }
 
@@ -1075,7 +1166,7 @@
     const items=new Set(find(root,'.zd-comment-item'));
     const enclosing=root.closest('.zd-comment-item');if(enclosing)items.add(enclosing);
     for(const item of items) {
-      const previous=commentOwnerStates.get(item),head=item.querySelector('.zd-comment-head');
+      const previous=commentOwnerStates.get(item),flat=item.classList.contains('zd-comment-flat-head'),head=flat?item:item.querySelector('.zd-comment-head');
       const author=head?.querySelector('.zd-comment-author');
       const own=node=>node?.closest('.zd-comment-item')===item;
       const owned=head?[...head.querySelectorAll('.zd-comment-owner-badge[data-zd-owned="true"]')].filter(own):[];
