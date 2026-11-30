@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  // Keep native reading DOM; only explicitly identified AI-word wrappers change.
+  // Keep native reading DOM, including React-owned AI-word wrappers.
   if (document.documentElement.dataset.zdActive) return;
   document.documentElement.dataset.zdActive = 'true';
 
@@ -13,7 +13,7 @@
   const MATH = '.ztext-math, .katex, .MathJax, .MathJax_Display, mjx-container, math';
   const AI_TEXT_SCOPE = '.RichText, .ztext, .zd-card-body, .zd-reading-fallback, .PinItem-content, .CommentItem-content, .CommentV2-content, .zd-comment-body, .QuestionHeader-detail';
   // Verified Zhihu entity-word variants, not arbitrary search/topic links.
-  const AI_WORD = '.RichContent-EntityWord, a[data-za-not-track-link], .zd-comment-body a[href], .CommentItem-content a[href], .CommentV2-content a[href]';
+  const AI_WORD = '.RichContent-EntityWord, a[data-za-not-track-link], .zd-comment-body a[href], .CommentItem-content a[href], .CommentV2-content a[href], .zd-ai-keyword-source';
   const AI_ANNOTATION = 'u, mark, .highlight-wrap, .has-comments, [data-pid], [data-annotation-id], [data-highlight-id], .RichText-Annotation, .ztext-annotation';
   const PROMOS = [
     '.TopstoryItem--advertCard', '.AdvertCard', '.Advertisement',
@@ -179,17 +179,19 @@
   document.fonts?.addEventListener('loadingdone', () => queueDisplayMath());
   window.addEventListener('resize', () => queueDisplayMath(), {passive:true});
 
-  function isAIWord(node) {
+  const aiWordStates = new WeakMap();
+  const aiWordWrappers = new WeakMap();
+  function isAIWord(node, sourceHref = node.getAttribute('href') || '') {
     if (node.matches('.RichContent-EntityWord')) return true;
-    if (!node.matches('a[href]')) return false;
+    if (!node.matches('a')) return false;
     try {
-      const url = new URL(node.getAttribute('href') || '', location.href);
+      const url = new URL(sourceHref, location.href);
       if (node.matches('a[data-za-not-track-link]') && url.hostname === 'zhida.zhihu.com' && url.pathname === '/search') return true;
       // Native comment keyword suggestions are search links with an attached
       // search icon/marker. Ordinary links written by a commenter remain links.
       return !!node.closest('.zd-comment-body,.CommentItem-content,.CommentV2-content') &&
         /(^|\.)zhihu\.com$/.test(url.hostname) && url.pathname === '/search' &&
-        (node.hasAttribute('data-za-not-track-link') || node.matches('[data-search-word],[data-search-entity],.RichText-SearchWord,.SearchWord') || !!node.querySelector('svg,.Zi--Search,[class*="Search"],[class*="search"]'));
+        (url.searchParams.get('search_source') === 'CommentEntity' || node.hasAttribute('data-za-not-track-link') || node.matches('[data-search-word],[data-search-entity],.RichText-SearchWord,.SearchWord') || !!node.querySelector('svg,.Zi--Search,[class*="Search"],[class*="search"]'));
     } catch { return false; }
   }
 
@@ -214,56 +216,76 @@
     return wrapper;
   }
 
-  function copyAIWordContent(source, destination) {
-    if (source.nodeType === Node.TEXT_NODE) {
-      destination.append(document.createTextNode(source.textContent.replace(/[✦✧✨]/g, '')));
-      return;
-    }
-    if (!(source instanceof Element)) return;
-    // Native highlighting can mount inside an AI keyword after expansion.
-    // Its original node, text and delegated comment identity must survive
-    // removal of the surrounding keyword's AI link/React handler.
-    if (source.matches('.highlight-wrap,.has-comments,[data-annotation-id],[data-highlight-id],.RichText-Annotation,.ztext-annotation')) {
-      destination.append(source);
-      return;
-    }
-    // Formula DOM is retained as formula DOM, not converted into its alt/TeX.
-    if (source.matches(MATH) || (source.matches('img') && isFormula(source))) {
-      const clone = source.cloneNode(true);
-      for (const node of [clone, ...clone.querySelectorAll('*')]) {
-        for (const attribute of [...node.attributes]) {
-          if (/^on/i.test(attribute.name) || /^(?:javascript|vbscript):/i.test(attribute.value.trim())) node.removeAttribute(attribute.name);
-        }
-      }
-      for (const node of clone.querySelectorAll('script, style, iframe, object, embed')) node.remove();
-      destination.append(clone);
-      return;
-    }
-    if (source.matches('svg, img, .ZDI, .Zi, .Icon, script, style, iframe, object, embed, button')) return;
-    const safeTag = /^(?:SPAN|B|I|EM|STRONG|S|DEL|SMALL|SUB|SUP|CODE|ABBR|KBD|BR|U|MARK)$/.test(source.tagName);
-    const target = safeTag ? document.createElement(source.tagName.toLowerCase()) : destination;
-    for (const child of [...source.childNodes]) copyAIWordContent(child, target);
-    if (target !== destination) destination.append(target);
+  function aiWordSignature(word) {
+    return [...word.classList].filter(name=>!name.startsWith('zd-')).sort().join(' ')+'|'+word.getAttribute('data-za-not-track-link');
   }
 
   function neutralizeAIWords(root) {
     for (const word of find(root, AI_WORD)) {
-      if (!word.isConnected || !word.closest(AI_TEXT_SCOPE) || word.closest(`${EDITOR}, ${AUTH}, .zd-ai-keyword-text`) || !isAIWord(word)) continue;
-      const wrapper = aiWordWrapper(word);
-      const text = document.createElement('span');
-      text.className = 'zd-ai-keyword-text';
-      for (const child of [...wrapper.childNodes]) copyAIWordContent(child, text);
-      // A new non-interactive node drops href, inline and React-bound handlers.
-      wrapper.replaceWith(text);
+      const previous=aiWordStates.get(word),href=word.getAttribute('href') || '';
+      const signature=aiWordSignature(word);
+      // A missing href is our own edit only while the native word signature is
+      // unchanged. A new ordinary link is always classified from its new URL.
+      const sourceHref=href || (previous?.signature===signature ? previous.href : '') || '';
+      const eligible=word.isConnected && !!word.closest(AI_TEXT_SCOPE) && !word.closest(`${EDITOR}, ${AUTH}`) && isAIWord(word,sourceHref);
+      if(!eligible) {
+        if(previous) {
+          aiWordWrappers.delete(previous.wrapper);
+          for(const decoration of previous.decorations)if(decoration.classList.contains('zd-ai-keyword-decoration'))decoration.classList.remove('zd-ai-keyword-decoration');
+          for(const name of ['zd-ai-keyword-source','zd-ai-keyword-text'])if(word.classList.contains(name))word.classList.remove(name);
+          aiWordStates.delete(word);
+        }
+        continue;
+      }
+      const decorations=new Set(),wrapper=aiWordWrapper(word);
+      if(previous?.wrapper!==wrapper)aiWordWrappers.delete(previous?.wrapper);
+      const visit=node=>{
+        if(node.nodeType===Node.TEXT_NODE) {
+          const value=node.nodeValue.replace(/[✦✧✨]/g,'');
+          if(value!==node.nodeValue)node.nodeValue=value;
+          return;
+        }
+        if(!(node instanceof Element))return;
+        if(node!==word && (node.matches(AI_ANNOTATION) || node.matches(MATH) || (node.matches('img') && isFormula(node))))return;
+        if(node!==word && node.matches('svg,img,.ZDI,.Zi,.Icon,script,style,iframe,object,embed,button')) {
+          decorations.add(node);
+          if(!node.classList.contains('zd-ai-keyword-decoration'))node.classList.add('zd-ai-keyword-decoration');
+          return;
+        }
+        for(const child of node.childNodes)visit(child);
+      };
+      visit(wrapper);
+      for(const decoration of previous?.decorations || [])if(!decorations.has(decoration) && decoration.classList.contains('zd-ai-keyword-decoration'))decoration.classList.remove('zd-ai-keyword-decoration');
+      for(const name of ['zd-ai-keyword-source','zd-ai-keyword-text'])if(!word.classList.contains(name))word.classList.add(name);
+      // Preserve every React-owned Element and Text parent. Replacing this
+      // anchor leaves React removing a detached node when replies rerender.
+      if(word.hasAttribute('href'))word.removeAttribute('href');
+      aiWordStates.set(word,{href:sourceHref,signature,decorations,wrapper});
+      aiWordWrappers.set(wrapper,word);
     }
   }
 
   function cancelAIWordClick(event) {
     if (event.type === 'keydown' && !['Enter', ' '].includes(event.key)) return;
     const target = event.target instanceof Element ? event.target : event.target.parentElement;
-    if (!target?.closest('.zd-ai-keyword-text')) return;
-    // An original underline/comment host outside the keyword keeps its handler.
-    if (target.closest(AI_ANNOTATION)) return;
+    let word=null;
+    for(let node=target;node instanceof Element;node=node.parentElement) {
+      const source=node.classList.contains('zd-ai-keyword-source')?node:aiWordWrappers.get(node);
+      const state=source && aiWordStates.get(source);
+      if(state && source.isConnected && (node===source || state.wrapper===node && node.contains(source))){word=source;break;}
+    }
+    if(!word)return;
+    const state=aiWordStates.get(word),href=word.getAttribute('href');
+    if(href && href!==state.href) {
+      // A native React commit can reuse the anchor immediately before a click,
+      // ahead of our next animation frame. Classify its current URL now.
+      neutralizeAIWords(word);
+      if(!aiWordStates.has(word))return;
+    }
+    const annotation=target.closest('.highlight-wrap,.has-comments,[data-annotation-id],[data-highlight-id],.RichText-Annotation,.ztext-annotation');
+    if(annotation && (word.contains(annotation) || annotation.contains(word)))return;
+    const formatting=target.closest('u,mark');
+    if(formatting && word.contains(formatting))return;
     event.preventDefault();
     event.stopImmediatePropagation();
   }
@@ -1272,7 +1294,7 @@
           const old=String(record.oldValue || '').split(/\s+/);
           const newlyReadable=record.target.classList.contains('zd-comment-body') && !old.includes('zd-comment-body');
           const newlyComment= ['zd-comment-item','zd-comment-head','zd-comment-author','zd-comment-meta'].some(name=>record.target.classList.contains(name) && !old.includes(name));
-          if(!newlyReadable && !newlyComment && !record.target.matches('.RichContent-EntityWord,.zd-badge-source') && !old.some(name=>['RichContent-EntityWord','zd-badge-source'].includes(name)))continue;
+          if(!newlyReadable && !newlyComment && !record.target.matches('.RichContent-EntityWord,.zd-badge-source,.zd-ai-keyword-source') && !old.some(name=>['RichContent-EntityWord','zd-badge-source','zd-ai-keyword-source'].includes(name)))continue;
         }
         queue(record.target);
       }

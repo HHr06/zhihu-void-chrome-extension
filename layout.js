@@ -903,7 +903,15 @@
         }
       }
       for(const node of paths)mark(node,node.matches('.Popover,.MemberPopover,.UserPopover,.UserLink,a,button,[role="button"],[role="link"]')?'zd-comment-inplace-flow':'zd-comment-inplace-path');
-      // Unselected siblings (nested replies, reply entries, native badges) keep
+      // A native reply arrow can be a separate decorative element
+      // between the two profile links. Flattening its header does
+      // not make that decoration a reply/body row; retain its original place
+      // among the header cells without touching React's parent relationship.
+      if(head!==author)for(const parent of new Set([head,...[...paths].filter(node=>head.contains(node))]))for(const child of parent.children) {
+        if(cells.has(child) || paths.has(child) || [...cells].some(cell=>child.contains(cell)) || !ownCommentNode(child,item) || commentBodies(child).length)continue;
+        cells.add(child);mark(child,'zd-comment-inplace-heading');
+      }
+      // Unselected siblings (nested replies and reply entries) keep
       // their own trees and occupy full-width rows after the comment body.
       for(const parent of [item,...paths])for(const child of parent.children) {
         if(cells.has(child) || paths.has(child) || [...cells].some(cell=>child.contains(cell)))continue;
@@ -943,11 +951,25 @@
         if(node.matches(COMMENT_ITEM))break;
         node.classList.add('zd-comment-list-path');
       }
+      const nativeHeaderPaint=new WeakMap();
+      const hasNativeHeaderPaint=node=>{
+        if(nativeHeaderPaint.has(node))return nativeHeaderPaint.get(node);
+        const painted=[node,...node.querySelectorAll('span,div,i')].some(element=>{
+          if(element.closest('.zd-layout-hidden,.zd-hidden,.zd-badge-source,[hidden]'))return false;
+          return ['::before','::after'].some(pseudo=>{
+            const style=getComputedStyle(element,pseudo);
+            if(style.display==='none' || /^(?:none|normal)$/.test(style.content))return false;
+            if(!/^(?:""|'')$/.test(style.content))return true;
+            return ['Top','Right','Bottom','Left'].some(side=>parseFloat(style['border'+side+'Width'])>0 && !/^(?:transparent|rgba\([^)]*,\s*0\))$/.test(style['border'+side+'Color']));
+          });
+        });
+        nativeHeaderPaint.set(node,painted);return painted;
+      };
       for(const child of [...head.querySelectorAll('div,span,i')].reverse()) {
         child.classList.remove('zd-comment-empty-head');
         if(child===state.meta || child===state.tools || child===author || child.contains(author) || child.contains(state.meta) || (state.tools && child.contains(state.tools)) || child.closest('.zd-comment-meta,.zd-comment-tools,.zd-comment-author,.zd-comment-relation') || child.querySelector('.zd-comment-relation'))continue;
         const live=[...child.querySelectorAll('button,a,[role="button"],svg,img')].some(node=>!node.closest('.zd-layout-hidden,.zd-badge-source,.zd-comment-empty-head'));
-        if(!metadataText(child).trim() && !live)child.classList.add('zd-comment-empty-head');
+        if(!metadataText(child).trim() && !live && !(relations.size && child.closest('.zd-comment-inplace-heading') && hasNativeHeaderPaint(child)))child.classList.add('zd-comment-empty-head');
       }
     }
     commentReadCache=newCommentReadCache();

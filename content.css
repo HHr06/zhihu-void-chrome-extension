@@ -700,7 +700,7 @@ img[class*="Avatar"], img[class*="avatar"], .UserLink img, .AuthorInfo img, .Pos
 .RichText h3 { font-size: 1.1em !important; }
 .RichText h4, .RichText h5, .RichText h6 { font-size: 1em !important; }
 .RichText a { color: var(--zd-blue) !important; }
-.RichText .zd-ai-keyword-text, .ztext .zd-ai-keyword-text, .zd-card-body .zd-ai-keyword-text {
+.RichText .zd-ai-keyword-text, .ztext .zd-ai-keyword-text, .zd-card-body .zd-ai-keyword-text, .CommentItem-content .zd-ai-keyword-text, .CommentV2-content .zd-ai-keyword-text, .zd-comment-body .zd-ai-keyword-text {
   display: inline !important;
   margin: 0 !important;
   padding: 0 !important;
@@ -717,6 +717,7 @@ img[class*="Avatar"], img[class*="avatar"], .UserLink img, .AuthorInfo img, .Pos
   user-select: text !important;
 }
 .zd-ai-keyword-text::before, .zd-ai-keyword-text::after { content: none !important; display: none !important; }
+.zd-ai-keyword-decoration { display: none !important; }
 .RichText ul, .RichText ol { margin-top: .35em !important; margin-bottom: .5em !important; padding-left: 1.55em !important; }
 .RichText li { margin: .15em 0 !important; }
 .RichText blockquote { margin: .5em 0 !important; padding: 0 0 0 12px !important; border-left: 2px solid #d8dce2 !important; color: #777d86 !important; background: transparent !important; }
@@ -1245,6 +1246,10 @@ img.zd-emoji, .RichText img.zd-emoji, .CommentItem img.zd-emoji, .CommentV2 img.
 .zd-comment-inplace-item .zd-comment-body { order: 2 !important; flex: 0 0 100% !important; width: 100% !important; }
 .zd-comment-inplace-item .zd-comment-inplace-tail { order: 3 !important; flex: 0 0 100% !important; min-width: 0 !important; width: 100% !important; }
 .zd-comment-inplace-item .zd-comment-relation { order: 0 !important; }
+.zd-comment-inplace-item .zd-comment-inplace-heading { order: 0 !important; position: static !important; inset: auto !important; float: none !important; flex: 0 0 auto !important; min-width: 0 !important; margin: 0 !important; padding: 0 !important; }
+.zd-comment-inplace-item .zd-comment-inplace-heading:not(svg) { width: auto !important; }
+.zd-comment-inplace-heading::before, .zd-comment-inplace-heading::after, .zd-comment-inplace-heading :is(span,div,i)::before, .zd-comment-inplace-heading :is(span,div,i)::after { position: static !important; inset: auto !important; margin: 0 !important; }
+
 .zd-comment-inplace-item .zd-comment-flat-role { display: none !important; }
 :is(.Comments-container, .CommentsV2, .CommentsV2-withPagination, .CommentListV2, .CommentsForOia)::before,
 :is(.Comments-container, .CommentsV2, .CommentsV2-withPagination, .CommentListV2, .CommentsForOia)::after { content: none !important; display: none !important; }
