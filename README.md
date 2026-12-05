@@ -1,4 +1,4 @@
-Vibe-coded with Codex. 
+Vibe-coded with Codex/agy. 
 
 极简版知乎，适合上班摸鱼、仅浏览使用。去除了全部发布入口、推广、盐选会员内容，自动隐藏图像与视频。
 
