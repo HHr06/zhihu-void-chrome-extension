@@ -1,9 +1,9 @@
 (() => {
   'use strict';
-  const SCOPE='zd-native-history-v1',PENDING='zd-history-pending-v1',OWNED='zd-history-owned-tabs-v1';
-  const clients=new Map(),jobs=new Map(),ownedIds=new Set(),activatedIds=new Set(),privateWindows=new Set(),removedWindows=new Set();
+  const SCOPE='zd-native-history-v1',PENDING='zd-history-pending-v1',CACHE='zd-history-cache-v1';
+  const clients=new Map(),jobs=new Map(),privateWindows=new Set(),removedWindows=new Set();
   const windowEvents=!!(chrome.windows?.getAll&&chrome.windows.onCreated&&chrome.windows.onRemoved);
-  let mutations=Promise.resolve(),temporary=Promise.resolve(),privateEpoch=0,privateCleanup=0;
+  let mutations=Promise.resolve(),privateEpoch=0,privateCleanup=0;
   const validKey=key=>typeof key==='string'&&/^search::history_(?:guest|[A-Za-z0-9_-]{1,128})$/.test(key);
   const records=value=>Array.isArray(value)&&value.length<=100&&value.every(item=>item&&typeof item==='object'&&typeof item.q==='string'&&item.q.length<=4096)?value.map(item=>({q:item.q})):null;
   const api=(owner,name,...args)=>new Promise((resolve,reject)=>owner[name](...args,value=>{const error=chrome.runtime.lastError;error?reject(new Error(error.message)):resolve(value);}));
@@ -11,13 +11,32 @@
   const partition=(key,privateMode)=>(privateMode?'private|':'normal|')+key;
   const validEpoch=(privateMode,epoch)=>!privateMode||epoch===privateEpoch;
   function mutate(fn) {
-    const task=mutations.then(async()=>{const state=await api(chrome.storage.session,'get',[PENDING,OWNED]);state[PENDING]||={};state[OWNED]||={};const result=fn(state);if(!result?.noWrite)await api(chrome.storage.session,'set',state);return result;});
+    const task=mutations.then(async()=>{const state=await api(chrome.storage.session,'get',[PENDING,CACHE]);state[PENDING]||={};state[CACHE]||={};const result=fn(state);if(!result?.noWrite)await api(chrome.storage.session,'set',state);return result;});
     mutations=task.catch(()=>{});return task;
   }
   async function pending(id,privateMode,epoch) {
     await mutations;if(!validEpoch(privateMode,epoch))return null;
     const state=await api(chrome.storage.session,'get',PENDING);if(!validEpoch(privateMode,epoch))return null;
     return state[PENDING]?.[id]||{intents:[],done:[]};
+  }
+  async function readCache(id,privateMode,epoch) {
+    await mutations;if(!validEpoch(privateMode,epoch))return null;
+    const area=privateMode?chrome.storage.session:chrome.storage.local;
+    const state=await api(area,'get',CACHE);if(!validEpoch(privateMode,epoch))return null;
+    return records(state[CACHE]?.[id]);
+  }
+  async function writeCache(id,list,privateMode,epoch) {
+    const clean=records(list);if(!clean||!validEpoch(privateMode,epoch))return;
+    if(privateMode) {
+      await mutate(state=>{if(!validEpoch(privateMode,epoch))return {noWrite:true};state[CACHE][id]=clean;});
+      return;
+    }
+    const task=mutations.then(async()=>{
+      const state=await api(chrome.storage.local,'get',CACHE);
+      state[CACHE]||={};state[CACHE][id]=clean;
+      await api(chrome.storage.local,'set',state);
+    });
+    mutations=task.catch(()=>{});return task;
   }
   const apply=(list,intents)=>intents.reduce((result,intent)=>intent.clear?[]:result.filter(item=>!intent.queries.includes(item.q)),list);
   async function remember(id,intent,privateMode,epoch) {
@@ -27,37 +46,20 @@
     if(!ids.length)return;
     await mutate(state=>{if(!validEpoch(privateMode,epoch))return {noWrite:true};const item=state[PENDING][id]||={intents:[],done:[]};item.intents=item.intents.filter(intent=>!ids.includes(intent.id));item.done=[...new Set([...item.done,...ids])].slice(-200);});
   }
-  async function forgetTab(tabId) {
-    ownedIds.delete(tabId);
-    await mutate(state=>{delete state[OWNED][tabId];});
-  }
-  async function closeOwned(tabId,token) {
-    await mutations;const stored=await api(chrome.storage.session,'get',OWNED),owner=stored[OWNED]?.[tabId];
-    if(!owner||token&&owner.token!==token)return;
-    if(activatedIds.has(tabId)){await forgetTab(tabId);return;}
-    try {const tab=await api(chrome.tabs,'get',tabId);if(tab.active){await forgetTab(tabId);return;}}
-    catch {await forgetTab(tabId);return;}
-    await mutations;const fresh=await api(chrome.storage.session,'get',OWNED);
-    if(activatedIds.has(tabId)||!fresh[OWNED]?.[tabId]||token&&fresh[OWNED][tabId].token!==token)return;
-    try {await api(chrome.tabs,'remove',tabId);}catch{}
-    await forgetTab(tabId);
-  }
   if(windowEvents) {
     chrome.windows.onCreated.addListener(window=>{if(window.incognito)privateWindows.add(window.id);});
     chrome.windows.onRemoved.addListener(windowId=>{removedWindows.add(windowId);if(privateWindows.delete(windowId)&&!privateWindows.size)clearPrivateSession().catch(()=>{});});
   }
   const ready=(async()=>{
     if(windowEvents){const windows=await api(chrome.windows,'getAll',{populate:false});for(const window of windows)if(window.incognito&&!removedWindows.has(window.id))privateWindows.add(window.id);if(!privateWindows.size)await clearPrivateSession();}
-    const state=await api(chrome.storage.session,'get',OWNED);for(const id of Object.keys(state[OWNED]||{})){ownedIds.add(Number(id));await closeOwned(Number(id));}
   })().catch(()=>{});
-  chrome.tabs.onActivated.addListener(info=>{activatedIds.add(info.tabId);if(ownedIds.has(info.tabId))forgetTab(info.tabId).catch(()=>{});});
   async function clearPrivateSession() {
     privateEpoch++;
     for(const [tabId,client] of clients)if(client.privateMode)clients.delete(tabId);
     await mutate(state=>{
       let changed=false;
       for(const key of Object.keys(state[PENDING]))if(key.startsWith('private|')){delete state[PENDING][key];changed=true;}
-      for(const [tabId,owner] of Object.entries(state[OWNED]))if(owner.privateMode){delete state[OWNED][tabId];ownedIds.delete(Number(tabId));changed=true;}
+      for(const key of Object.keys(state[CACHE]))if(key.startsWith('private|')){delete state[CACHE][key];changed=true;}
       return {noWrite:!changed};
     });
   }
@@ -71,7 +73,7 @@
       }catch{}
     },30);
   }
-  chrome.tabs.onRemoved.addListener((tabId,info={})=>{const client=clients.get(tabId);clients.delete(tabId);if(ownedIds.has(tabId))forgetTab(tabId).catch(()=>{});if(client?.privateMode||info.isWindowClosing)cleanupPrivate();});
+  chrome.tabs.onRemoved.addListener((tabId,info={})=>{const client=clients.get(tabId);clients.delete(tabId);if(client?.privateMode||info.isWindowClosing)cleanupPrivate();});
   async function talk(tabId,type,payload={}) {
     return api(chrome.tabs,'sendMessage',tabId,{scope:SCOPE,type,...payload},{frameId:0});
   }
@@ -105,25 +107,6 @@
     }
     return null;
   }
-  function coldSource(key,privateMode,windowId,intents,epoch) {
-    const task=temporary.then(async()=>{
-      if(!validEpoch(privateMode,epoch))return null;
-      const token=crypto.randomUUID(),url='https://www.zhihu.com/?zd_history_source='+encodeURIComponent(token);
-      const tab=await api(chrome.tabs,'create',{url,active:false,windowId});
-      ownedIds.add(tab.id);
-      await mutate(state=>{if(!validEpoch(privateMode,epoch))return {noWrite:true};state[OWNED][tab.id]={token,privateMode,createdAt:Date.now()};});
-      try {
-        const deadline=Date.now()+10000;
-        while(Date.now()<deadline) {
-          if(!validEpoch(privateMode,epoch))return null;
-          const response=await source(tab.id,key,privateMode,intents,epoch);if(response)return response;
-          await new Promise(resolve=>setTimeout(resolve,200));
-        }
-        return null;
-      } finally {await closeOwned(tab.id,token);}
-    });
-    temporary=task.catch(()=>{});return task;
-  }
   async function broadcast(key,privateMode,list,done,epoch) {
     if(!validEpoch(privateMode,epoch))return;
     await Promise.allSettled([...clients].filter(([,client])=>client.origin==='https://zhuanlan.zhihu.com'&&client.privateMode===privateMode&&client.key===key).map(([tabId])=>talk(tabId,'mirror',{key,records:list,acknowledged:done})));
@@ -133,12 +116,21 @@
     const task=(async()=>{
       const requested=await pending(id,privateMode,epoch);if(!requested)return {ok:false,code:'private-session-closed'};
       const snapshot=requested.intents.map(intent=>({...intent,queries:[...intent.queries]}));
-      const found=await existing(key,privateMode,snapshot,epoch)||await coldSource(key,privateMode,windowId,snapshot,epoch);
-      if(!found)return {ok:false,code:'source-unavailable'};
+      const found=await existing(key,privateMode,snapshot,epoch);
+      if(found) {
+        if(privateMode&&epoch!==privateEpoch)return {ok:false,code:'private-session-closed'};
+        await acknowledge(id,found.acknowledged,privateMode,epoch);
+        const remaining=await pending(id,privateMode,epoch);if(!remaining)return {ok:false,code:'private-session-closed'};
+        const list=apply(found.records,remaining.intents);
+        await writeCache(id,list,privateMode,epoch);
+        await broadcast(key,privateMode,list,remaining.done,epoch);
+        return {ok:true,key,records:list,acknowledged:remaining.done};
+      }
+      const cached=await readCache(id,privateMode,epoch);
+      if(!cached)return {ok:false,code:'source-unavailable'};
       if(privateMode&&epoch!==privateEpoch)return {ok:false,code:'private-session-closed'};
-      await acknowledge(id,found.acknowledged,privateMode,epoch);
       const remaining=await pending(id,privateMode,epoch);if(!remaining)return {ok:false,code:'private-session-closed'};
-      const list=apply(found.records,remaining.intents);
+      const list=apply(cached,remaining.intents);
       await broadcast(key,privateMode,list,remaining.done,epoch);
       return {ok:true,key,records:list,acknowledged:remaining.done};
     })().finally(()=>jobs.delete(jobId));
@@ -172,7 +164,9 @@
       if(client.origin!=='https://www.zhihu.com'||!records(message.records))return {ok:false,code:'invalid-source'};
       const item=await pending(id,client.privateMode,epoch);if(!item)return {ok:false,code:'private-session-closed'};
       if(item.intents.length)return synchronize(client.key,client.privateMode,client.windowId,epoch);
-      await broadcast(client.key,client.privateMode,records(message.records),item.done,epoch);
+      const list=records(message.records);
+      await writeCache(id,list,client.privateMode,epoch);
+      await broadcast(client.key,client.privateMode,list,item.done,epoch);
       return {ok:true};
     }
     if(message.type==='read')return synchronize(client.key,client.privateMode,client.windowId,epoch);

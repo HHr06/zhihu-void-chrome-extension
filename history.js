@@ -23,18 +23,23 @@
         const state=JSON.parse(node?.textContent||'').initialState;
         if(!state||typeof state.currentUser!=='string')return null;
         const token=state.currentUser;
-        if(!token)identityCache={key:'search::history_guest',token:'',id:''};
+        if(!token)identityCache={key:'search::history_guest',token:'',id:'',urlToken:''};
         else {
           const users=state.entities?.users,user=users?.[token]||Object.values(users||{}).find(item=>item?.id===token);
           const id=user?.id;if((typeof id!=='string'&&typeof id!=='number')||!id)return null;
-          const key='search::history_'+String(id);if(validKey(key))identityCache={key,token,id:String(id)};
+          const urlToken=typeof user?.urlToken==='string'?user.urlToken:(typeof user?.url_token==='string'?user.url_token:'');
+          const key='search::history_'+String(id);if(validKey(key))identityCache={key,token,id:String(id),urlToken};
         }
       }catch{return null;}
     }
     // Only the native own-profile destination is identity evidence. Avatar
     // lazy loading, 2x sources and appearance changes do not change accounts.
     for(const link of document.querySelectorAll('.AppHeader-profileAvatar[href],.AppHeader-profileEntry[href],.AppHeaderProfileMenu a[href]')) {
-      try {const owner=new URL(link.getAttribute('href'),location.href).pathname.match(/^\/people\/([^/]+)\/?$/)?.[1];if(owner&&identityCache&&owner!==identityCache.token&&owner!==identityCache.id)identityBlocked=true;}catch{}
+      try {
+        const raw=new URL(link.getAttribute('href'),location.href).pathname.match(/^\/people\/([^/]+)\/?$/)?.[1];
+        const owner=raw?decodeURIComponent(raw):'';
+        if(owner&&identityCache&&![identityCache.token,identityCache.id,identityCache.urlToken].filter(Boolean).includes(owner))identityBlocked=true;
+      }catch{}
     }
     return identityBlocked?null:identityCache;
   }

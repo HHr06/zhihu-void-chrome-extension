@@ -43,9 +43,9 @@
   const COMMENT_ITEM = '.CommentItem, .CommentV2, [data-comment-id], [data-za-detail-view-path-module="CommentItem"], .zd-comment-item';
   const COMMENT_BODY = '.CommentItem-content, .CommentV2-content, .CommentContent, .RichText, .ztext, .zd-comment-body, p';
   const COMMENT_AREA = '.CommentsV2, .Comments-container, .CommentListV2, .CommentList, .zd-comments-scope, .Modal, .Modal-content, [role="dialog"], .Popover-content';
-  const COMMENT_NAME = 'a[href*="/people/"], .UserLink, .UserLink-link, .CommentItem-userName, .CommentV2-userName, .CommentItem-author, .CommentV2-author, [data-comment-author]';
+  const COMMENT_NAME = 'a[href*="/people/"], a[href*="/org/"], .UserLink, .UserLink-link, .CommentItem-userName, .CommentV2-userName, .CommentItem-author, .CommentV2-author, [data-comment-author]';
   const COMMENT_TIME = /^(?:(?:发布于|编辑于)\s*)?(?:刚刚|(?:昨天|前天|今天)(?:\s*\d{1,2}:\d{2})?|\d+\s*(?:秒|分钟|小时|天|周|个月|月|年)\s*前|(?:\d{4}[-/.年])?\d{1,2}[-/.月]\d{1,2}日?(?:\s+\d{1,2}:\d{2})?)(?:\s*[·•]\s*(?:IP\s*属地[:：]?\s*)?[^·•]{1,20})?$/;
-  const COMMENT_IP = /^(?:[·•]\s*)?(?:IP\s*属地[:：]?\s*[^·•]{1,20}|(?:北京|天津|上海|重庆|河北|山西|辽宁|吉林|黑龙江|江苏|浙江|安徽|福建|江西|山东|河南|湖北|湖南|广东|海南|四川|贵州|云南|陕西|甘肃|青海|台湾|内蒙古|广西|西藏|宁夏|新疆|香港|澳门|中国|美国|加拿大|日本|韩国|新加坡|马来西亚|澳大利亚|英国|德国|法国|海外)(?:省|市)?)$/;
+  const COMMENT_IP = /^(?:[·•]\s*)?(?:IP\s*属地[:：]?\s*[^·•]{1,20}|看山的工位|看山[^·•]{0,12}|(?:北京|天津|上海|重庆|河北|山西|辽宁|吉林|黑龙江|江苏|浙江|安徽|福建|江西|山东|河南|湖北|湖南|广东|海南|四川|贵州|云南|陕西|甘肃|青海|台湾|内蒙古|广西|西藏|宁夏|新疆|香港|澳门|中国|美国|加拿大|日本|韩国|新加坡|马来西亚|澳大利亚|英国|德国|法国|海外)(?:省|市)?)$/;
 
   const pending = new Set();
   let frame = 0;
@@ -210,10 +210,10 @@
     const pinned = node => text(node) === '作者置顶';
     for (const node of find(root, 'span, a, div')) {
       const value = text(node);
-      if (/^创作声明\s*[:：]?$/.test(value)) declarations?.inspect(node);
+      if (/^创作声明(?:\s*[:：].*)?$/.test(value) && value.length <= 120) declarations?.inspect(node);
       if (value === '作者置顶' && isLeafLabel(node) && !node.closest(READING + ', ' + AUTH + ', a[href*="/people/"], .AuthorInfo-name, .ProfileHeader-name, .zd-intro-name') && node.closest(COMMENT_ROOT)) node.classList.add('zd-comment-pin-label');
       if (!/^(?:作者|答主|提问者|楼主)$/.test(value) || !isLeafLabel(node) || node.closest('.zd-comment-owner-badge,'+READING + ', ' + AUTH + ', a[href*="/people/"], .AuthorInfo-name, .ProfileHeader-name, .MemberPopover-name, .zd-intro-name')) continue;
-      if (node.closest('.CommentItem-meta, .CommentV2-meta, .AuthorInfo-head')) { hide(node); continue; }
+      if (node.closest('.CommentItem-meta, .CommentV2-meta, .AuthorInfo-head, .zd-comment-head, .zd-comment-relation')) { hide(node); continue; }
       // The role tag can be a sibling of an entire UserLink wrapper. Only a
       // compact label on the profile-link baseline qualifies in hashed rows.
       const rect = node.getBoundingClientRect();
@@ -387,47 +387,56 @@
     const previous = find(scope, CREATION_OWNED), desired = new Map();
     const classes = ['zd-creation-declaration','zd-creation-declaration-row','zd-creation-declaration-group','zd-creation-declaration-popup'];
     const keep = (node, name) => { if (!desired.has(node)) desired.set(node, new Set()); desired.get(node).add(name); };
-    const content = READING + ',.AuthorInfo,.zd-intro,.ContentItem-title,.Post-Title,.ContentItem-actions,img,video,iframe,input,textarea,button,p,blockquote,ul,ol';
-    const isolated = (node, value) => node.matches('div,section,aside') && !node.matches('body,main,article,' + SUMMARY_OWNER) && !node.closest(CREATION_EXCLUDE) && !node.querySelector(content) && text(node) === value;
+    const content = READING + ',.AuthorInfo,.zd-intro,.ContentItem-title,.Post-Title,.ContentItem-actions,img,video,iframe,input,textarea,p,blockquote,ul,ol';
+    const declText = value => /^创作声明(?:\s*[:：]\s*[^。！？!?；;]{0,90})?$/.test(value.replace(/[›〉»→>❯〉⟩⌄∨▾▼]+\s*$/, '').trim());
+    const isolated = (node, value) => node.matches('div,section,aside,span,button') && !node.matches('body,main,article,' + SUMMARY_OWNER) && !node.closest(CREATION_EXCLUDE) && !node.querySelector(content) && text(node) === value;
     const inspect = heading => {
-      if (!/^创作声明\s*[:：]?$/.test(text(heading)) || !isLeafLabel(heading) || heading.closest(CREATION_EXCLUDE)) return;
-      for (let chip = heading.parentElement, depth = 0; chip && depth < 4; chip = chip.parentElement, depth++) {
-        if (chip.matches('body,main,article,' + SUMMARY_OWNER) || chip.closest(CREATION_EXCLUDE) || chip.querySelector(content)) break;
-        const style = getComputedStyle(chip), height = parseFloat(style.height);
-        if (!/^(?:inline-)?flex$/.test(style.display) || height < 24 || height > 44 || style.alignItems !== 'center') continue;
-        const children = [...chip.children], name = children.find(child => child.contains(heading));
-        if (!name || name === heading || text(name) !== text(heading)) continue;
-        const others = children.filter(child => child !== name), icons = others.filter(child => child.matches('svg'));
-        if (others.some(child => !child.matches('svg') && !/^[:：]?\s*内容/.test(text(child)))) continue;
-        if (icons.length === 1 && /Chevron|Arrow(?:Up|Down)|Caret/i.test(icons[0].getAttribute('class') || icons[0].getAttribute('data-icon') || '') && style.cursor === 'pointer') {
-          keep(chip, 'zd-creation-declaration');
-          const row = chip.parentElement;
-          if (row && isolated(row, text(chip))) {
-            keep(row, 'zd-creation-declaration-row');
-            const group = row.parentElement;
-            if (group && !group.closest(CREATION_EXCLUDE) && !group.matches('body,main,article,' + SUMMARY_OWNER) && !group.querySelector(content)) {
-              const layout = getComputedStyle(group);
-              if (/^(?:inline-)?flex$/.test(layout.display) && layout.flexWrap === 'wrap') keep(group, 'zd-creation-declaration-group');
-            }
-          }
-          return;
-        }
-        // The native details header has no arrow; accept it only inside its
-        // separate positioned popup, followed by the actual declaration text.
+      const headingText = text(heading);
+      if (!declText(headingText) || !isLeafLabel(heading) || heading.closest(CREATION_EXCLUDE)) return;
+      // Check if heading is inside a native declaration popup (no arrow, followed by description).
+      for (let chip = heading; chip && !chip.matches('body,main,article,' + SUMMARY_OWNER); chip = chip.parentElement) {
+        if (chip.closest(CREATION_EXCLUDE) || chip.querySelector(content)) break;
+        const chipText = text(chip);
+        if (!declText(chipText)) break;
         const details = chip.parentElement, description = chip.nextElementSibling;
-        if (icons.length || style.cursor === 'pointer' || !description || !text(description) || !details || details.querySelector(content)) continue;
-        const value = text(details);
-        if (value.length > 2000 || text(description) === text(chip)) continue;
-        for (let popup = details.parentElement, level = 0; popup && level < 4; popup = popup.parentElement, level++) {
-          if (!isolated(popup, value)) break;
-          if (/^(?:absolute|fixed)$/.test(getComputedStyle(popup).position)) {
-            keep(chip, 'zd-creation-declaration'); keep(popup, 'zd-creation-declaration-popup'); return;
+        if (details && description && text(description) && !details.querySelector(content)) {
+          const value = text(details);
+          if (value.length <= 2000 && text(description) !== chipText) {
+            for (let popup = details.parentElement, level = 0; popup && level < 4; popup = popup.parentElement, level++) {
+              if (!isolated(popup, value)) break;
+              if (/^(?:absolute|fixed)$/.test(getComputedStyle(popup).position)) {
+                keep(chip, 'zd-creation-declaration'); keep(popup, 'zd-creation-declaration-popup'); return;
+              }
+            }
           }
         }
       }
+      // Inline/row declaration pill inside an answer, article, or feed card.
+      if (!heading.closest(SUMMARY_OWNER + ', .PinItem')) return;
+      let chip = heading;
+      for (let parent = heading.parentElement, depth = 0; parent && depth < 5; parent = parent.parentElement, depth++) {
+        if (parent.matches('body,main,article,' + SUMMARY_OWNER + ',.PinItem,.RichContent,.RichContent-inner') || parent.closest(CREATION_EXCLUDE) || parent.querySelector(content)) break;
+        const parentText = text(parent);
+        if (!declText(parentText)) break;
+        chip = parent;
+      }
+      if (!declText(text(chip))) return;
+      keep(chip, 'zd-creation-declaration');
+      const chipText = text(chip);
+      let row = chip;
+      for (let parent = chip.parentElement, depth = 0; parent && depth < 3; parent = parent.parentElement, depth++) {
+        if (!isolated(parent, chipText)) break;
+        row = parent;
+      }
+      if (row !== chip) keep(row, 'zd-creation-declaration-row');
+      const group = row.parentElement;
+      if (group && !group.closest(CREATION_EXCLUDE) && !group.matches('body,main,article,' + SUMMARY_OWNER + ',.PinItem,.RichContent,.RichContent-inner') && !group.querySelector(content)) {
+        const siblings = [...group.children].filter(child => child !== row && !child.matches('.zd-layout-hidden,.zd-creation-declaration,.zd-creation-declaration-row,.zd-extra-metadata-row') && text(child));
+        if (!siblings.length) keep(group, 'zd-creation-declaration-group');
+      }
     };
     for (const chip of previous.filter(node => node.classList.contains('zd-creation-declaration'))) {
-      for (const heading of chip.querySelectorAll('span,a,div')) if (/^创作声明\s*[:：]?$/.test(text(heading))) inspect(heading);
+      for (const heading of chip.querySelectorAll('span,a,div')) if (declText(text(heading))) inspect(heading);
     }
     return {inspect, finish() {
       for (const node of previous) for (const name of classes) if (node.classList.contains(name) && !desired.get(node)?.has(name)) node.classList.remove(name);
@@ -503,28 +512,33 @@
   }
 
   function extraMetadataRows(root) {
+    const owner = SUMMARY_OWNER + ', .PinItem';
+    const excluded = UI_TEXT_EXCLUDE + ', ' + COMMENT_ROOT + ', .zd-intro, ' + VOTE_OPERATIONS + ', .ContentItem-title, .Post-Title, .QuestionHeader-title, .QuestionItem-title, h1, h2, h3, h4, h5, h6';
     const kind = value => {
-      const clean = value.replace(/[›〉»→>❯〉⟩]+\s*$/, '').trim();
+      const clean = value.replace(/[›〉»→>❯〉⟩⌄∨▾▼]+\s*$/, '').trim();
+      if (!clean) return null;
       if (/^(?:谢邀(?:\s*@?\s*[^。！？!?；;]{1,75})?|受邀回答|应邀回答|感谢邀请|由.{1,55}邀请回答)$/.test(clean)) return 'invitation';
-      if (/^收录于\s*(?:[·・•:：]\s*)?[^。！？!?；;]{1,75}$/.test(clean)) return 'collection';
+      if (/^(?:(?:知乎)?(?:日报|圆桌|盐选|周刊|书店|专题|合集|专栏)?收录|收录于\s*(?:[·・•:：]\s*)?[^。！？!?；;]{1,75}|(?:已)?被.{1,40}收录|圆桌\s*[·・•:：]\s*[^。！？!?；;]{1,75}|选自盐选专栏.*)$/.test(clean)) return 'collection';
+      if (/^(?:(?:知乎)?(?:编辑|官方|盐选)推荐|(?:知乎)?精选(?:回答|文章)?|每日精选|年度(?:精选|回答)|优质(?:回答|文章)|高赞回答|严选回答|深度好文|专业(?:回答|内容|认证回答)|权威回答|官方回答|热榜(?:回答|第\s*\d+)|登上热榜|神回复|题主推荐|被题主采纳|已采纳|答主推荐|知友推荐|多人推荐|专业人士推荐|高分回答|值得一看|大家都在看|获奖回答|征文获奖|活动精选|知乎好问|参加\s*[「《"].{1,40}[」》"]\s*活动|参与\s*[「《"].{1,40}[」》"]\s*活动|(?:已)?入选(?:知乎|「|《|").{1,50})$/.test(clean)) return 'editorial-badge';
+      if (/^(?:创作声明(?:\s*[:：]\s*[^。！？!?；;]{0,90})?|内容声明(?:\s*[:：]\s*[^。！？!?；;]{0,90})?|版权声明(?:\s*[:：]\s*[^。！？!?；;]{0,90})?|利益相关声明(?:\s*[:：]\s*[^。！？!?；;]{0,90})?|内容包含(?:虚构创作|医疗建议|投资建议|理财建议|法律建议|剧透|AI\s*(?:生成|辅助)[^。！？!?；;]{0,30}|商业推广|推广内容|广告|演绎|改编|敏感内容)[^。！？!?；;]{0,30}|(?:本?内容|本文)?(?:由|含|包含)\s*AI\s*(?:生成|辅助创作|创作)[^。！？!?；;]{0,30}|AI\s*辅助创作|虚构创作|本内容由品牌方提供|(?:含)?商业推广|(?:含)?推广内容|品牌(?:合作|特约)|商业合作|合作内容)$/.test(clean)) return 'declaration';
       return null;
     };
     const candidates = new Set(find(root, 'div, span, a, p, button'));
     if (root.parentElement) candidates.add(root.parentElement);
     for (const node of candidates) {
-      if (!node.closest(SUMMARY_OWNER) || node.closest(UI_TEXT_EXCLUDE + ', .zd-intro, ' + VOTE_OPERATIONS)) continue;
-      if (node.closest('a[href*="/people/"], .AuthorInfo-name, .UserLink, .ProfileHeader-name, .MemberPopover-name, .zd-intro-name')) continue;
-      if (node.matches(SUMMARY_OWNER) || node.querySelector(READING + ', .AuthorInfo, .zd-intro, .ContentItem-title, .ContentItem-actions, .ContentItem-time, time')) continue;
+      if (!node.closest(owner) || node.closest(excluded)) continue;
+      if (node.closest('a[href*="/people/"], a[href*="/org/"], .AuthorInfo-name, .UserLink, .ProfileHeader-name, .MemberPopover-name, .zd-intro-name')) continue;
+      if (node.matches(owner) || node.querySelector(READING + ', .AuthorInfo, .zd-intro, .ContentItem-title, .Post-Title, .ContentItem-actions, .ContentItem-time, time')) continue;
       const value = metadataText(node);
-      if (value.length > 110) continue;
+      if (value.length > 120) continue;
       const category = kind(value);
       if (!category) continue;
       let row = node;
       for (let parent = node.parentElement, depth = 0; parent && depth < 5; parent = parent.parentElement, depth++) {
-        if (parent.matches(SUMMARY_OWNER + ', .RichContent, .RichContent-inner, article, main, body, html') || parent.closest(UI_TEXT_EXCLUDE + ', .zd-intro, ' + VOTE_OPERATIONS)) break;
-        if (parent.querySelector(READING + ', .AuthorInfo, .zd-intro, .ContentItem-title, .ContentItem-actions, .ContentItem-time, time')) break;
+        if (parent.matches(owner + ', .RichContent, .RichContent-inner, article, main, body, html') || parent.closest(excluded)) break;
+        if (parent.querySelector(READING + ', .AuthorInfo, .zd-intro, .ContentItem-title, .Post-Title, .ContentItem-actions, .ContentItem-time, time')) break;
         const parentValue = metadataText(parent);
-        if (parentValue.length > 110 || kind(parentValue) !== category) break;
+        if (parentValue.length > 120 || kind(parentValue) !== category) break;
         row = parent;
       }
       if (!row.classList.contains('zd-extra-metadata-row')) row.dataset.zdExtraMetadataHideOwned = String(!row.classList.contains('zd-layout-hidden'));
@@ -534,7 +548,7 @@
   }
 
   function explanationControls(root) {
-    const exact = /^(?:解释这篇内容|解释此内容|解释这段文字|AI\s*解释|AI\s*解读)$/;
+    const exact = /^(?:解释这篇内容|解释此内容|解释这段文字|AI\s*解释|AI\s*解读|AI\s*搜索|AI\s*总结|AI\s*摘要|总结全文|知乎直答|直答|问看山|问\s*AI)$/;
     const attributes = ['aria-label', 'title', 'data-tooltip', 'data-tooltip-content', 'data-tooltip-text', 'data-title', 'data-tip'];
     const evidenceSelector = attributes.map(name => `[${name}]`).join(',') + ', [data-testid], svg, svg use';
     const controls = new Set(find(root, ACTION_CONTROL));
@@ -585,20 +599,21 @@
   }
 
   function emptyNativeMetadataShells(root) {
-    const hiddenMetadata = '.zd-native-meta, .zd-voter-summary, .zd-explanation-control, .zd-extra-metadata-row';
+    const owner = SUMMARY_OWNER + ', .PinItem';
+    const hiddenMetadata = '.zd-native-meta, .zd-voter-summary, .zd-explanation-control, .zd-extra-metadata-row, .zd-creation-declaration, .zd-creation-declaration-row, .zd-creation-declaration-group';
     const ignored = hiddenMetadata + ', .zd-layout-hidden';
     const anchors = new Set(find(root, hiddenMetadata));
-    if (root.parentElement?.closest(SUMMARY_OWNER)) {
+    if (root.parentElement?.closest(owner)) {
       for (const node of root.parentElement.querySelectorAll(hiddenMetadata)) anchors.add(node);
     }
     for (const anchor of anchors) {
-      if (!anchor.closest(SUMMARY_OWNER) || anchor.closest(READING + ', .zd-intro, ' + VOTE_OPERATIONS)) continue;
+      if (!anchor.closest(owner) || anchor.closest(READING + ', .zd-intro, ' + VOTE_OPERATIONS)) continue;
       let shell = anchor;
       for (let parent = anchor.parentElement, depth = 0; parent && depth < 5; parent = parent.parentElement, depth++) {
-        if (parent.matches(SUMMARY_OWNER + ', .RichContent, .RichContent-inner, article, main, body, html') || parent.closest(READING + ', .zd-intro, ' + VOTE_OPERATIONS)) break;
+        if (parent.matches(owner + ', .RichContent, .RichContent-inner, article, main, body, html') || parent.closest(READING + ', .zd-intro, ' + VOTE_OPERATIONS)) break;
         // Owned author/time is the visible replacement. It is never part of a
         // removable native shell, even if it contains no prose or controls.
-        if (parent.querySelector('.zd-intro, .zd-card-summary, .RichText, .ztext, .zd-card-body, .ContentItem-title, .ContentItem-actions, .zd-vote-widget')) break;
+        if (parent.querySelector('.zd-intro, .zd-card-summary, .RichText, .ztext, .zd-card-body, .ContentItem-title, .Post-Title, .ContentItem-actions, .zd-vote-widget')) break;
         const walker = document.createTreeWalker(parent, NodeFilter.SHOW_TEXT);
         let meaningful = false;
         while (walker.nextNode()) {
@@ -700,10 +715,35 @@
     const bodies=commentBodies(item),before=bodies[0];
     const suitable=node=>ownCommentNode(node,item) && !node.closest(READING+', '+AUTH+', .zd-comment-meta,.zd-comment-tools,.zd-comment-relation,.zd-badge-source,.zd-layout-hidden') && text(node) && text(node).length<=80;
     const known=[...item.querySelectorAll(COMMENT_NAME)].find(suitable);
-    const name=known || [...item.querySelectorAll('a,span,strong,b')].find(node=>{
+    const nonName=/^(?:[\d,.万亿]+|[·•⋯…▸▶►]+|喜欢|点赞|赞同|更多|更多操作|回复|热评|置顶|精选|作者|答主|楼主|提问者|作者置顶|内容由\s*AI\s*生成|AI\s*生成)$/;
+    const fallback=[...item.querySelectorAll('a,span,strong,b,div')].find(node=>{
       const value=text(node);
-      return suitable(node) && isLeafLabel(node) && (!before || !!(node.compareDocumentPosition(before)&Node.DOCUMENT_POSITION_FOLLOWING)) && !node.closest('button,[role="button"][aria-label],svg,time,[datetime]') && !COMMENT_TIME.test(value) && !COMMENT_IP.test(value) && !/^(?:[\d,.万亿]+|[·•⋯…]+|喜欢|点赞|赞同|更多|更多操作|回复|热评|作者|答主|楼主|提问者|作者置顶)$/.test(value) && value.length<=40;
+      return suitable(node) && isLeafLabel(node) && (!before || !!(node.compareDocumentPosition(before)&Node.DOCUMENT_POSITION_FOLLOWING)) && !node.closest('button,[role="button"][aria-label],svg,time,[datetime]') && !COMMENT_TIME.test(value) && !COMMENT_IP.test(value) && !nonName.test(value) && value.length<=40;
     });
+    let name=known || fallback;
+    if(known && fallback && fallback!==known && !fallback.contains(known) && !known.contains(fallback) && (fallback.compareDocumentPosition(known)&Node.DOCUMENT_POSITION_FOLLOWING)) {
+      const value=text(fallback);
+      const explicitSender=/^(?:知乎直答|知乎小管家|匿名用户|知乎用户.*)$/.test(value) || fallback.matches('a[href*="zhida.zhihu.com"], a[href*="/org/"]');
+      let separated=false;
+      if(!explicitSender) {
+        try {
+          const range=document.createRange();
+          range.setStartAfter(fallback);range.setEndBefore(known);
+          const betweenText=range.toString().replace(/[\s\u200b-\u200d\ufeff]/g,'');
+          if(/[▸▶►]|回复|内容由AI生成/.test(betweenText))separated=true;
+          else {
+            const container=range.commonAncestorContainer instanceof Element?range.commonAncestorContainer:range.commonAncestorContainer?.parentElement;
+            if(container)for(const el of container.querySelectorAll('svg,span,i,div')) {
+              if(!range.intersectsNode(el) || el.contains(fallback) || el.contains(known) || fallback.contains(el) || known.contains(el))continue;
+              if(el.matches('svg') && !el.closest('.zd-layout-hidden,.zd-badge-source')){separated=true;break;}
+              const ps=['::before','::after'].some(p=>{const s=getComputedStyle(el,p);return s.display!=='none'&&!/^(?:none|normal)$/.test(s.content);});
+              if(ps){separated=true;break;}
+            }
+          }
+        }catch{}
+      }
+      if(explicitSender || separated)name=fallback;
+    }
     commentReadCache?.names.set(item,name);
     return name;
   }
@@ -833,7 +873,8 @@
         delete footer.dataset.zdCommentFooterOwned;
       }
       state.footers=new Set();
-      const author=name.closest('.UserLink') || name;
+      const authorLink=name.closest('.UserLink');
+      const author=authorLink && text(authorLink)===text(name) ? authorLink : name;
       let head=state.head?.isConnected && item.contains(state.head) && state.head.contains(author) ? state.head : name.closest('.CommentItem-meta,.CommentV2-meta,.CommentItem-header,.CommentV2-header');
       if(!head || !item.contains(head) || head===item || bodies.some(body=>head.contains(body))) {
         head=author.parentElement;
@@ -848,16 +889,18 @@
       mark(head,'zd-comment-head');mark(author,'zd-comment-author');state.head=head;
       if(head===author) {
         mark(item,'zd-comment-flat-head');
-        for(const role of item.querySelectorAll('span,div,a'))if(ownCommentNode(role,item) && !role.closest(READING+',.zd-comment-owner-badge,.zd-comment-relation,.zd-comment-reply-to,.UserLink,a[href*="/people/"],button,svg') && !author.contains(role) && isLeafLabel(role) && /^(?:作者|答主|楼主)$/.test(text(role)))mark(role,'zd-comment-flat-role');
+        for(const role of item.querySelectorAll('span,div,a'))if(ownCommentNode(role,item) && !role.closest(READING+',.zd-comment-owner-badge,.zd-comment-reply-to,.UserLink,a[href*="/people/"],a[href*="/org/"],button,svg') && !author.contains(role) && isLeafLabel(role) && /^(?:作者|答主|楼主)$/.test(text(role)))mark(role,'zd-comment-flat-role');
       }
       const relations=new Set();
-      for(const target of item.querySelectorAll('a[href*="/people/"]')) {
+      const replyLinkSelector='a[href*="/people/"], a[href*="/org/"], a[href*="zhida.zhihu.com"]';
+      for(const target of item.querySelectorAll(replyLinkSelector)) {
         if(!ownCommentNode(target,item) || author.contains(target) || target.closest(READING) || !text(target))continue;
-        const targetName=target.closest('.UserLink') || target;
+        const targetLink=target.closest('.UserLink');
+        const targetName=targetLink && text(targetLink)===text(target) ? targetLink : target;
         let relation=targetName;
         for(let parent=relation.parentElement,depth=0;parent && parent!==head && parent!==item && depth<3;parent=parent.parentElement,depth++) {
           if(parent.contains(author) || commentBodies(parent).length || parent.querySelector(ACTION_CONTROL+', time,[datetime],.CommentItem-time,.CommentV2-time') || text(parent).length>120 || /(?:IP\s*属地|\d+\s*(?:分钟|小时|天)\s*前|\d{1,2}[-/.月]\d{1,2})/.test(text(parent)))break;
-          if(parent.querySelectorAll('a[href*="/people/"]').length!==1)break;
+          if(parent.querySelectorAll(replyLinkSelector).length!==1)break;
           relation=parent;
         }
         mark(targetName,'zd-comment-reply-to');mark(relation,'zd-comment-relation');relations.add(relation);
@@ -1234,7 +1277,7 @@
         const comment=/^(?:[\d,.万亿]+\s*条?\s*评论|(?:添加|收起|展开|查看全部)?评论|评论\s*[\d,.万亿]+)$/.test(value) || !!node.querySelector('svg[class*="ChatBubble"]');
         node.classList.toggle('zd-comment-toggle',comment);
       }
-      if (/^(?:回复(?:评论)?|分享|解释这篇内容|解释此内容|AI\s*解释|AI\s*解读|送礼物|赠送礼物)$/.test(value)) hide(node);
+      if (/^(?:回复(?:评论)?|分享|解释这篇内容|解释此内容|AI\s*解释|AI\s*解读|AI\s*搜索|AI\s*总结|AI\s*摘要|总结全文|知乎直答|问看山|问\s*AI|送礼物|赠送礼物)$/.test(value)) hide(node);
       if (isFollowOrMessage(value) && node.closest('.AuthorInfo, .Post-Author, .ProfileHeader, ' + POPOVER + ', ' + COMMENT_ROOT)) hide(node);
     }
     for (const node of find(root, 'span, div, a, p, strong, button')) {
@@ -1370,10 +1413,64 @@
     for(const node of campaigns)if(!node.classList.contains('zd-question-campaign'))node.classList.add('zd-question-campaign');
   }
 
+  function aiSearchPanels(root) {
+    const protectedContent = '.AnswerItem, .ArticleItem, .AnswerCard, .Post-Main, .QuestionHeader, .TopstoryItem, .SearchResult-Card, .List-item, .zd-reader-card, .Comments-container, .CommentsV2, .CommentListV2, .SearchResults, .ProfileHeader, .AppHeader, .ColumnPageHeader, .zd-annotation-shell';
+    const boundary = 'body, html, main, .App-main, .QuestionPage, .Topstory-container, .Search-container, .Post-content, .Profile-main';
+    const excluded = AUTH + ', .SearchBar, .zd-search-root, .zd-search-panel, .CommentEditor, .CommentEditorV2, .AnswerItem, .ArticleItem, .AnswerCard, .Post-Main, .zd-reader-card, .Comments-container, .CommentsV2, .CommentListV2';
+    const markPanel = seed => {
+      if (!seed || seed.closest(excluded)) return;
+      let panel = null;
+      for (let node = seed; node && !node.matches(boundary); node = node.parentElement) {
+        if (node.matches(protectedContent) || node.querySelector(protectedContent)) break;
+        const pos = getComputedStyle(node).position;
+        if (/^(?:fixed|sticky|absolute)$/.test(pos) || node.matches('aside, [role="dialog"], [role="complementary"]')) {
+          panel = node;
+          break;
+        }
+      }
+      if (!panel) {
+        let fallback = seed;
+        for (let node = seed.parentElement, depth = 0; node && depth < 6 && !node.matches(boundary); node = node.parentElement, depth++) {
+          if (node.matches(protectedContent) || node.querySelector(protectedContent)) break;
+          if (node.parentElement === document.body && node.children.length > 1) break;
+          fallback = node;
+        }
+        panel = fallback;
+      }
+      if (panel && !panel.matches(boundary + ', ' + protectedContent) && !panel.querySelector(protectedContent)) {
+        panel.classList.add('zd-ai-search-panel');
+      }
+    };
+    for (const input of find(root, 'textarea, input')) {
+      const hint = (input.getAttribute('placeholder') || input.getAttribute('aria-label') || '').trim();
+      if (/畅所欲问|向看山提问|问问知乎直答|向\s*AI\s*提问|输入你想问的/.test(hint)) markPanel(input);
+    }
+    for (const leaf of find(root, 'div, span, p')) {
+      if (!isLeafLabel(leaf)) continue;
+      if (/^内容由\s*AI\s*生成[，,]?\s*请核查重要信息[。.]?$/.test(text(leaf))) markPanel(leaf);
+    }
+    for (const node of find(root, '[data-testid*="zhida" i], [data-testid*="kanshan" i], [class*="Kanshan" i], [class*="ZhidaDrawer" i], [class*="ZhidaSidebar" i], [class*="ZhidaPanel" i], [class*="AiSearchDrawer" i], [class*="AISearchDrawer" i]')) {
+      markPanel(node);
+    }
+    for (const control of find(root, ACTION_CONTROL + ', a[href*="zhida.zhihu.com"]')) {
+      if (control.closest(excluded + ', ' + READING + ', header, .AppHeader, .ColumnPageHeader')) continue;
+      const value = label(control);
+      if (!/^(?:看山|问看山|知乎直答|AI\s*搜索)$/.test(value)) continue;
+      for (let node = control, depth = 0; node && depth < 4 && !node.matches(boundary); node = node.parentElement, depth++) {
+        if (node.matches(protectedContent) || node.querySelector(protectedContent)) break;
+        if (/^(?:fixed|sticky)$/.test(getComputedStyle(node).position)) {
+          node.classList.add('zd-ai-search-panel');
+          break;
+        }
+      }
+    }
+  }
+
   function cleanChrome(root) {
     for (const node of find(root, CHROME)) hide(node);
     relatedSearchModules(root);
     searchResultModules(root);
+    aiSearchPanels(root);
     semanticChrome(root);
     questionModules(root);
     const auxiliaryTitle = /^(?:盐言作者平台|付费咨询|知乎知学堂|推荐关注|帮助中心|举报中心|关于知乎)$/;
@@ -2594,6 +2691,69 @@
         }
         return true;
       };
+      const HIGHLIGHT_ID_ATTRS = ['data-highlight-id', 'data-annotation-id', 'data-id', 'data-segment-id'];
+      const highlightId = node => {
+        for (const attr of HIGHLIGHT_ID_ATTRS) {
+          const val = node?.getAttribute?.(attr);
+          if (val) return attr + '=' + val;
+        }
+        return '';
+      };
+      const visibleGap = (a, b) => {
+        try {
+          const range = document.createRange();
+          if (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) {
+            range.setStartAfter(a);
+            range.setEndBefore(b);
+          } else {
+            range.setStartAfter(b);
+            range.setEndBefore(a);
+          }
+          const root = range.commonAncestorContainer;
+          if (root.nodeType === Node.TEXT_NODE) return range.toString().replace(/[\s\u200b-\u200d\ufeff]/g, '');
+          const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+          let out = '';
+          while (walker.nextNode()) {
+            const node = walker.currentNode;
+            if (!range.intersectsNode(node)) continue;
+            if (node.parentElement?.closest('.zd-ai-keyword-decoration, svg, script, style')) continue;
+            const start = node === range.startContainer ? range.startOffset : 0;
+            const end = node === range.endContainer ? range.endOffset : node.nodeValue.length;
+            out += node.nodeValue.slice(start, end);
+          }
+          return out.replace(/[\s\u200b-\u200d\ufeff]/g, '');
+        } catch { return 'x'; }
+      };
+      const highlightGroup = (current, active) => {
+        const group = new Set();
+        if (!current) return group;
+        group.add(current);
+        const scope = current.closest(READING) || current.parentElement;
+        const sameScope = active.filter(node => (node.closest(READING) || node.parentElement) === scope);
+        const ownId = highlightId(current);
+        if (ownId) {
+          for (const node of sameScope) if (highlightId(node) === ownId) group.add(node);
+        }
+        for (const node of sameScope) {
+          if (current.contains(node) || node.contains(current)) group.add(node);
+        }
+        const ordered = sameScope.includes(current) ? sameScope : [...sameScope, current].sort((a, b) => a === b ? 0 : (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+        const idx = ordered.indexOf(current);
+        if (idx >= 0) {
+          for (const dir of [-1, 1]) {
+            let prev = current;
+            for (let i = idx + dir; i >= 0 && i < ordered.length; i += dir) {
+              const candidate = ordered[i];
+              const candidateId = highlightId(candidate);
+              if (ownId && candidateId && ownId !== candidateId) break;
+              if (!group.has(candidate) && visibleGap(prev, candidate)) break;
+              group.add(candidate);
+              prev = candidate;
+            }
+          }
+        }
+        return group;
+      };
       const currentAnchor = state => {
         const usable = node => node?.isConnected && reader(node) && !foldedNativeSource(node) && node.getClientRects().length;
         const active = [...document.querySelectorAll('.highlight-wrap-checking')].filter(usable);
@@ -2610,18 +2770,25 @@
           if (reader(range.startContainer) && reader(range.endContainer) &&
               (!recent || range.intersectsNode(recent) || selectionVersion > lastInteraction.selectionVersion)) {
             const source = active.find(node => range.intersectsNode(node)) || null;
-            return {range:range.cloneRange(), source};
+            return {range:range.cloneRange(), source, sources: source ? [...highlightGroup(source, active)] : []};
           }
         }
-        if (recent) return {source:recent};
-        if (active.length === 1) return {source:active[0]};
-        if (usable(state.anchor?.source) || (state.anchor?.range?.startContainer?.isConnected && reader(state.anchor.range.startContainer))) return state.anchor;
+        if (recent) return {source:recent, sources:[...highlightGroup(recent, active)]};
+        if (active.length === 1) return {source:active[0], sources:[active[0]]};
+        if (active.length > 1) {
+          const grouped = highlightGroup(active[0], active);
+          if (grouped.size === active.length) return {source:active[0], sources:[...grouped]};
+        }
+        if (usable(state.anchor?.source) || (state.anchor?.range?.startContainer?.isConnected && reader(state.anchor.range.startContainer))) {
+          if (state.anchor?.source) return {source:state.anchor.source, sources:[...highlightGroup(state.anchor.source, active)]};
+          return state.anchor;
+        }
         // Several native checking nodes without an interaction/range are
         // ambiguous. Retain native popup positioning instead of jumping to the
         // first underline in document order.
         return null;
       };
-      const markCurrentSource = current => {
+      const markCurrentSource = currentSet => {
         for (const source of document.querySelectorAll('.highlight-wrap-checking')) {
           if (!reader(source)) continue;
           managedSources.add(source);
@@ -2633,19 +2800,35 @@
             setClass(source, 'zd-annotation-managed-source', false);
             managedSources.delete(source);continue;
           }
-          setClass(source, 'zd-annotation-current-source', source === current);
+          setClass(source, 'zd-annotation-current-source', currentSet.has(source));
         }
       };
       const sourceRect = (anchor, topEdge) => {
-        const target = anchor.range || anchor.source;
-        let rects = [...target.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0);
-        if (!rects.length && anchor.source) {
-          const range = document.createRange();range.selectNodeContents(anchor.source);
-          rects = [...range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0);
+        let rects = [];
+        if (anchor.range) {
+          rects = [...anchor.range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0);
+        } else {
+          const targets = anchor.sources?.length ? anchor.sources : (anchor.source ? [anchor.source] : []);
+          for (const node of targets) {
+            let nodeRects = [...node.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0);
+            if (!nodeRects.length) {
+              const range = document.createRange();range.selectNodeContents(node);
+              nodeRects = [...range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0);
+            }
+            rects.push(...nodeRects);
+          }
         }
-        // Use one visible text fragment rather than the full RichText box or
-        // a multi-line union that may extend behind the fixed question header.
-        return rects.find(rect => rect.bottom > topEdge && rect.top < innerHeight && rect.right > 0 && rect.left < innerWidth) || rects[0];
+        if (!rects.length) return null;
+        // Use the first visible line across all fragments of the same highlight
+        // rather than a single clipped fragment or multi-line union.
+        const first = rects.find(rect => rect.bottom > topEdge && rect.top < innerHeight && rect.right > 0 && rect.left < innerWidth) || rects[0];
+        const mid = (first.top + first.bottom) / 2;
+        const tol = Math.max(first.height, 14) * 0.75;
+        const line = rects.filter(rect => rect.bottom > topEdge && rect.top < innerHeight && Math.abs((rect.top + rect.bottom) / 2 - mid) <= tol);
+        if (line.length <= 1) return first;
+        const left = Math.min(...line.map(r => r.left)), right = Math.max(...line.map(r => r.right));
+        const top = Math.min(...line.map(r => r.top)), bottom = Math.max(...line.map(r => r.bottom));
+        return {left, right, top, bottom, width: right - left, height: bottom - top};
       };
       const pointers = state => {
         const marked = new Set();
@@ -2659,7 +2842,7 @@
       const update = () => {
         frame = 0;
         let openShell = false;
-        let currentSource = null;
+        let currentSources = new Set();
         const opened = [];
         let topEdge = 8;
         for (const header of document.querySelectorAll('.AppHeader, .zd-header, .zd-question-fixed')) {
@@ -2712,7 +2895,7 @@
           if (rect.bottom <= topEdge || rect.top >= innerHeight || rect.right <= 0 || rect.left >= innerWidth) {
             shell.classList.add('zd-annotation-offscreen');continue;
           }
-          currentSource = anchor.source || null;
+          currentSources = new Set(anchor.sources?.length ? anchor.sources : (anchor.source ? [anchor.source] : []));
           shell.classList.add('zd-annotation-anchored');
           const box = shell.getBoundingClientRect(), gap = 10;
           if (!box.width || !box.height) continue;
@@ -2726,7 +2909,7 @@
           setVariable(shell, '--zd-annotation-top', top);
           setVariable(shell, '--zd-annotation-arrow-x', Math.max(8, Math.min(box.width - 8, x - left)));
         }
-        markCurrentSource(currentSource);
+        markCurrentSource(currentSources);
         if (hadOpenShell && !openShell) lastInteraction = null;
         hadOpenShell = openShell;
       };
@@ -2820,7 +3003,7 @@
         if (containsSource(button)) continue;
         button.classList.add('zd-annotation-action');
         const value = label(button);
-        if (/^(?:AI\s*解释|AI\s*解读|解释这段文字|解释这篇内容)$/.test(value)) {
+        if (/^(?:AI\s*解释|AI\s*解读|AI\s*搜索|AI\s*总结|AI\s*摘要|总结全文|解释这段文字|解释这篇内容|知乎直答|直答|问看山|问\s*AI)$/.test(value)) {
           hide(button);
           continue;
         }
@@ -2871,6 +3054,7 @@
     for(const control of controls) {
       if(control.closest(READING+', '+AUTH+',.NumberBoard,.Profile-sideColumn,.ProfileHeader'))continue;
       const commentLike=control.closest('.zd-comment-like');
+      const inAnnotation=!!control.closest('.zd-annotation-toolbar,.HighlightToolbar,.zd-annotation-shell');
       let context=commentLike||control;
       const wrapper=control.parentElement;
       if(!commentLike && wrapper && !wrapper.matches(rows) && wrapper.querySelectorAll(ACTION_CONTROL).length===1 && !wrapper.closest(READING) && normalize(wrapper.textContent).length<=60)context=wrapper;
@@ -2878,22 +3062,30 @@
       const visible=normalize(nodes.map(node=>node.nodeValue).join(' '));
       const labels=[control.getAttribute('aria-label'),control.getAttribute('title'),visible].filter(Boolean).map(normalize);
       const owned=[...context.querySelectorAll('.zd-zero-action-count')];
+      if(inAnnotation && labels.some(value=>/^0\s*条?\s*评论$/.test(value))) {
+        const zeroNode=nodes.find(node=>/^0\s*条?\s*评论$/.test(normalize(node.nodeValue)));
+        if(zeroNode) {
+          for(const count of owned)count.remove();
+          if(zeroNode.nodeValue!=='0')zeroNode.nodeValue='0';
+          continue;
+        }
+      }
       const state=labels.join(' ');
       const numbered=/[\d０-９万亿]/.test(state) || /[零〇一二三四五六七八九十百千两]+\s*(?:条|次|个|赞|评论|喜欢|收藏)/.test(state);
       const expanded=labels.some(value=>/(?:展开|收起|隐藏|关闭).*评论|评论.*(?:展开|收起)/.test(value));
       const comment=labels.some(value=>/^(?:添加)?评论$/.test(value));
       const reaction=commentLike || labels.some(value=>/^(?:(?:取消|已)?(?:收藏|喜欢|点赞|赞同)|赞)$/.test(value));
       if(numbered || expanded || (!comment && !reaction)) {for(const count of owned)count.remove();continue;}
+      const zeroText=comment && !inAnnotation ? '0 条评论' : '0';
       const nativeLabel=nodes.find(node=>/^(?:(?:添加)?评论|(?:取消|已)?(?:收藏|喜欢|点赞|赞同)|赞)$/.test(normalize(node.nodeValue)));
       if(nativeLabel) {
         for(const count of owned)count.remove();
         // Keep the exact React-owned Text node and its original parent.
-        nativeLabel.nodeValue=comment?'0 条评论':'0';
+        nativeLabel.nodeValue=zeroText;
       } else {
         const count=owned.shift()||document.createElement('span');
         count.className='zd-zero-action-count';
-        const value=comment?'0 条评论':'0';
-        if(count.textContent!==value)count.textContent=value;
+        if(count.textContent!==zeroText)count.textContent=zeroText;
         for(const extra of owned)extra.remove();
         if(count.parentElement!==control)control.append(count);
       }
@@ -3078,7 +3270,7 @@
       userPopoverMutation(record);
       if(record.type==='characterData') {
         const element=record.target.parentElement;
-        if(element?.closest(CREATION_OWNED) || element && /^创作声明\s*[:：]?$/.test(text(element)) && !element.closest(CREATION_EXCLUDE)){queue(element);continue;}
+        if(element?.closest(CREATION_OWNED) || element && /^创作声明(?:\s*[:：].*)?$/.test(text(element)) && !element.closest(CREATION_EXCLUDE)){queue(element);continue;}
         if(element?.closest('.QuestionRichText,.QuestionHeader-detail')){queue(element);continue;}
         if(element?.closest(COMMENT_ROOT) && !element.closest('#zd-image-preview,.zd-card-measure-root,[contenteditable="true"],.Editable'))queue(element);
         continue;

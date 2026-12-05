@@ -5,6 +5,8 @@
   .zd-card-summary .zd-card-summary-break { display: inline !important; }
   .zd-hidden, .zd-layout-hidden, .zd-paid-hidden, .zd-paid-filtered, .zd-search-ai-module, .zd-search-toc-module,
   .zd-question-daily-label, .zd-question-toc, .zd-question-invite-module, .zd-question-write-entry,
+  .zd-creation-declaration, .zd-creation-declaration-row, .zd-creation-declaration-group, .zd-creation-declaration-popup,
+  .zd-ai-search-panel,
   .zd-search-suggestion, .zd-search-panel-empty, .zd-search-empty-card, .zd-card-paid-filtered, .zd-profile-inline-source, .zd-native-votes, .zd-native-meta,
   .zd-native-media, .zd-media-source, .zd-title-native-source, .zd-title-media-duplicate, .zd-title-leading-source, .zd-image-warning-mask, .zd-comment-composer, .zd-comment-empty-head,
   .zd-card-native-more, .zd-native-body-hidden,
@@ -531,25 +533,7 @@ img[class*="Avatar"], img[class*="avatar"], .UserLink img, .AuthorInfo img, .Pos
 .zd-reader-card.zd-collapsed.zd-title-media-multiline :is(.zd-card-summary,.zd-card-body.zd-native-collapsed) { display: none !important; }
 .RichContent-inner { margin-top: 0 !important; }
 
-/* Keep native creation declarations and their disclosure handlers. */
-.zd-creation-declaration {
-  color: #454545 !important;
-  background: #f1f1f1 !important;
-  border-color: #ddd !important;
-}
-.zd-creation-declaration *, .zd-creation-declaration-popup * { color: inherit !important; }
-:is(.zd-creation-declaration, .zd-creation-declaration-popup) svg:not([fill="none"]),
-:is(.zd-creation-declaration, .zd-creation-declaration-popup) svg [fill]:not([fill="none"]) {
-  fill: currentColor !important;
-}
-:is(.zd-creation-declaration, .zd-creation-declaration-popup) svg[stroke]:not([stroke="none"]),
-:is(.zd-creation-declaration, .zd-creation-declaration-popup) svg [stroke]:not([stroke="none"]) {
-  stroke: currentColor !important;
-}
-.zd-creation-declaration-row { margin-bottom: var(--zd-reading-paragraph-gap, .5em) !important; }
-.zd-creation-declaration-group { margin-bottom: 0 !important; padding-bottom: 0 !important; }
-.zd-creation-declaration-popup { color: #454545 !important; background: #fff !important; }
-.zd-creation-declaration-popup .zd-creation-declaration { background: transparent !important; }
+/* Creation declarations and their popups are hidden in @layer zd-visibility. */
 
 /* Compact content and reversible, two-line reading cards. */
 .ContentItem-title, .zd-card-title {
@@ -700,14 +684,13 @@ img[class*="Avatar"], img[class*="avatar"], .UserLink img, .AuthorInfo img, .Pos
 .RichText h3 { font-size: 1.1em !important; }
 .RichText h4, .RichText h5, .RichText h6 { font-size: 1em !important; }
 .RichText a { color: var(--zd-blue) !important; }
-.RichText .zd-ai-keyword-text, .ztext .zd-ai-keyword-text, .zd-card-body .zd-ai-keyword-text, .CommentItem-content .zd-ai-keyword-text, .CommentV2-content .zd-ai-keyword-text, .zd-comment-body .zd-ai-keyword-text {
+.RichText :is(.zd-ai-keyword-text, .zd-ai-keyword-wrapper), .ztext :is(.zd-ai-keyword-text, .zd-ai-keyword-wrapper), .zd-card-body :is(.zd-ai-keyword-text, .zd-ai-keyword-wrapper), .CommentItem-content :is(.zd-ai-keyword-text, .zd-ai-keyword-wrapper), .CommentV2-content :is(.zd-ai-keyword-text, .zd-ai-keyword-wrapper), .zd-comment-body :is(.zd-ai-keyword-text, .zd-ai-keyword-wrapper) {
   display: inline !important;
   margin: 0 !important;
   padding: 0 !important;
   border: 0 !important;
   border-radius: 0 !important;
   color: inherit !important;
-  background: transparent !important;
   font: inherit !important;
   line-height: inherit !important;
   text-decoration: none !important;
@@ -716,7 +699,10 @@ img[class*="Avatar"], img[class*="avatar"], .UserLink img, .AuthorInfo img, .Pos
   box-shadow: none !important;
   user-select: text !important;
 }
-.zd-ai-keyword-text::before, .zd-ai-keyword-text::after { content: none !important; display: none !important; }
+:is(.RichText, .ztext, .zd-card-body, .CommentItem-content, .CommentV2-content, .zd-comment-body) :is(.zd-ai-keyword-text, .zd-ai-keyword-wrapper):not(.highlight-wrap):not(.highlight-wrap-checking) {
+  background: transparent !important;
+}
+:is(.zd-ai-keyword-text, .zd-ai-keyword-wrapper)::before, :is(.zd-ai-keyword-text, .zd-ai-keyword-wrapper)::after { content: none !important; display: none !important; }
 .zd-ai-keyword-decoration { display: none !important; }
 .RichText ul, .RichText ol { margin-top: .35em !important; margin-bottom: .5em !important; padding-left: 1.55em !important; }
 .RichText li { margin: .15em 0 !important; }
@@ -1245,7 +1231,7 @@ img.zd-emoji, .RichText img.zd-emoji, .CommentItem img.zd-emoji, .CommentV2 img.
 .zd-comment-inplace-item .zd-comment-tools { order: 1 !important; }
 .zd-comment-inplace-item .zd-comment-body { order: 2 !important; flex: 0 0 100% !important; width: 100% !important; }
 .zd-comment-inplace-item .zd-comment-inplace-tail { order: 3 !important; flex: 0 0 100% !important; min-width: 0 !important; width: 100% !important; }
-.zd-comment-inplace-item .zd-comment-relation { order: 0 !important; }
+.zd-comment-inplace-item .zd-comment-relation, .zd-comment-inplace-item .zd-comment-owner-badge { order: 0 !important; }
 .zd-comment-inplace-item .zd-comment-inplace-heading { order: 0 !important; position: static !important; inset: auto !important; float: none !important; flex: 0 0 auto !important; min-width: 0 !important; margin: 0 !important; padding: 0 !important; }
 .zd-comment-inplace-item .zd-comment-inplace-heading:not(svg) { width: auto !important; }
 .zd-comment-inplace-heading::before, .zd-comment-inplace-heading::after, .zd-comment-inplace-heading :is(span,div,i)::before, .zd-comment-inplace-heading :is(span,div,i)::after { position: static !important; inset: auto !important; margin: 0 !important; }

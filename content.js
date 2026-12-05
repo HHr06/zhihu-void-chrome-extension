@@ -13,7 +13,7 @@
   const MATH = '.ztext-math, .katex, .MathJax, .MathJax_Display, mjx-container, math';
   const AI_TEXT_SCOPE = '.RichText, .ztext, .zd-card-body, .zd-reading-fallback, .PinItem-content, .CommentItem-content, .CommentV2-content, .zd-comment-body, .QuestionHeader-detail';
   // Verified Zhihu entity-word variants, not arbitrary search/topic links.
-  const AI_WORD = '.RichContent-EntityWord, a[data-za-not-track-link], .zd-comment-body a[href], .CommentItem-content a[href], .CommentV2-content a[href], .zd-ai-keyword-source';
+  const AI_WORD = '.RichContent-EntityWord, .RichText-SearchWord, .SearchWord, [data-search-word], [data-search-entity], [data-entity-word], a[data-za-not-track-link], a[href*="zhida.zhihu.com"], .zd-comment-body a[href], .CommentItem-content a[href], .CommentV2-content a[href], .zd-ai-keyword-source';
   const AI_ANNOTATION = 'u, mark, .highlight-wrap, .has-comments, [data-pid], [data-annotation-id], [data-highlight-id], .RichText-Annotation, .ztext-annotation';
   const PROMOS = [
     '.TopstoryItem--advertCard', '.AdvertCard', '.Advertisement',
@@ -181,17 +181,24 @@
 
   const aiWordStates = new WeakMap();
   const aiWordWrappers = new WeakMap();
-  function isAIWord(node, sourceHref = node.getAttribute('href') || '') {
-    if (node.matches('.RichContent-EntityWord')) return true;
+  const retargetedAnnotationClicks = new WeakSet();
+  const AI_WORD_CLASSES = ['RichContent-EntityWord', 'RichText-SearchWord', 'SearchWord'];
+  const AI_WORD_ATTRS = ['href', 'target', 'data-za-not-track-link', 'data-search-word', 'data-search-entity', 'data-entity-word', 'data-za-extra-module', 'data-za-detail-view-id', 'tabindex'];
+  const AI_HIGHLIGHT_SELECTOR = '.highlight-wrap,.has-comments,[data-annotation-id],[data-highlight-id],.RichText-Annotation,.ztext-annotation';
+  const AI_HIGHLIGHT_IDS = ['data-highlight-id', 'data-annotation-id', 'data-id', 'data-segment-id'];
+  function isAIWord(node, sourceHref = node.getAttribute('href') || '', previous = null) {
+    if (node.matches('.RichContent-EntityWord, .RichText-SearchWord, .SearchWord, [data-search-word], [data-search-entity], [data-entity-word]')) return true;
+    if (previous && !node.getAttribute('href') && aiWordSignature(node) === previous.signature) return true;
     if (!node.matches('a')) return false;
     try {
       const url = new URL(sourceHref, location.href);
-      if (node.matches('a[data-za-not-track-link]') && url.hostname === 'zhida.zhihu.com' && url.pathname === '/search') return true;
-      // Native comment keyword suggestions are search links with an attached
-      // search icon/marker. Ordinary links written by a commenter remain links.
-      return !!node.closest('.zd-comment-body,.CommentItem-content,.CommentV2-content') &&
-        /(^|\.)zhihu\.com$/.test(url.hostname) && url.pathname === '/search' &&
-        (url.searchParams.get('search_source') === 'CommentEntity' || node.hasAttribute('data-za-not-track-link') || node.matches('[data-search-word],[data-search-entity],.RichText-SearchWord,.SearchWord') || !!node.querySelector('svg,.Zi--Search,[class*="Search"],[class*="search"]'));
+      const hasIcon = !!node.querySelector('svg,.ZDI,.Zi,.Icon,.Zi--Search,[class*="Search"],[class*="search"]');
+      if (url.hostname === 'zhida.zhihu.com' && (url.pathname === '/search' || node.hasAttribute('data-za-not-track-link') || hasIcon)) return true;
+      if (/(^|\.)zhihu\.com$/.test(url.hostname) && url.pathname === '/search') {
+        const source = url.searchParams.get('search_source') || '';
+        if (/^(?:Entity|CommentEntity|entity_word)$/i.test(source) || url.searchParams.has('hybrid_search_source') || node.hasAttribute('data-za-not-track-link') || hasIcon) return true;
+      }
+      return false;
     } catch { return false; }
   }
 
@@ -217,7 +224,7 @@
   }
 
   function aiWordSignature(word) {
-    return [...word.classList].filter(name=>!name.startsWith('zd-')).sort().join(' ')+'|'+word.getAttribute('data-za-not-track-link');
+    return [...word.classList].filter(name=>!name.startsWith('zd-') && !AI_WORD_CLASSES.includes(name)).sort().join(' ')+'|'+(word.getAttribute('data-za-not-track-link')||'');
   }
 
   function neutralizeAIWords(root) {
@@ -227,10 +234,11 @@
       // A missing href is our own edit only while the native word signature is
       // unchanged. A new ordinary link is always classified from its new URL.
       const sourceHref=href || (previous?.signature===signature ? previous.href : '') || '';
-      const eligible=word.isConnected && !!word.closest(AI_TEXT_SCOPE) && !word.closest(`${EDITOR}, ${AUTH}`) && isAIWord(word,sourceHref);
+      const eligible=word.isConnected && !!word.closest(AI_TEXT_SCOPE) && !word.closest(`${EDITOR}, ${AUTH}`) && isAIWord(word,sourceHref,previous);
       if(!eligible) {
         if(previous) {
           aiWordWrappers.delete(previous.wrapper);
+          if(previous.wrapper && previous.wrapper!==word && previous.wrapper.classList.contains('zd-ai-keyword-wrapper'))previous.wrapper.classList.remove('zd-ai-keyword-wrapper');
           for(const decoration of previous.decorations)if(decoration.classList.contains('zd-ai-keyword-decoration'))decoration.classList.remove('zd-ai-keyword-decoration');
           for(const name of ['zd-ai-keyword-source','zd-ai-keyword-text'])if(word.classList.contains(name))word.classList.remove(name);
           aiWordStates.delete(word);
@@ -238,7 +246,10 @@
         continue;
       }
       const decorations=new Set(),wrapper=aiWordWrapper(word);
-      if(previous?.wrapper!==wrapper)aiWordWrappers.delete(previous?.wrapper);
+      if(previous?.wrapper!==wrapper) {
+        aiWordWrappers.delete(previous?.wrapper);
+        if(previous?.wrapper && previous.wrapper!==word && previous.wrapper.classList.contains('zd-ai-keyword-wrapper'))previous.wrapper.classList.remove('zd-ai-keyword-wrapper');
+      }
       const visit=node=>{
         if(node.nodeType===Node.TEXT_NODE) {
           const value=node.nodeValue.replace(/[✦✧✨]/g,'');
@@ -256,16 +267,87 @@
       };
       visit(wrapper);
       for(const decoration of previous?.decorations || [])if(!decorations.has(decoration) && decoration.classList.contains('zd-ai-keyword-decoration'))decoration.classList.remove('zd-ai-keyword-decoration');
+      // Strip Zhihu entity-word markers while preserving every React-owned Element
+      // and Text parent so delegated AI search handlers never match this node.
+      for(const name of AI_WORD_CLASSES)if(word.classList.contains(name))word.classList.remove(name);
+      for(const attr of AI_WORD_ATTRS)if(word.hasAttribute(attr))word.removeAttribute(attr);
+      if(wrapper!==word) {
+        for(const name of AI_WORD_CLASSES)if(wrapper.classList.contains(name))wrapper.classList.remove(name);
+        for(const attr of AI_WORD_ATTRS)if(wrapper.hasAttribute(attr))wrapper.removeAttribute(attr);
+        if(!wrapper.classList.contains('zd-ai-keyword-wrapper'))wrapper.classList.add('zd-ai-keyword-wrapper');
+      }
       for(const name of ['zd-ai-keyword-source','zd-ai-keyword-text'])if(!word.classList.contains(name))word.classList.add(name);
-      // Preserve every React-owned Element and Text parent. Replacing this
-      // anchor leaves React removing a detached node when replies rerender.
-      if(word.hasAttribute('href'))word.removeAttribute('href');
-      aiWordStates.set(word,{href:sourceHref,signature,decorations,wrapper});
+      aiWordStates.set(word,{href:sourceHref,signature:aiWordSignature(word),decorations,wrapper});
       aiWordWrappers.set(wrapper,word);
     }
   }
 
+  function visibleGapBetween(a, b) {
+    try {
+      const range = document.createRange();
+      if (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) {
+        range.setStartAfter(a);
+        range.setEndBefore(b);
+      } else {
+        range.setStartAfter(b);
+        range.setEndBefore(a);
+      }
+      const root = range.commonAncestorContainer;
+      if (root.nodeType === Node.TEXT_NODE) return range.toString().replace(/[\s\u200b-\u200d\ufeff]/g, '');
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      let out = '';
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        if (!range.intersectsNode(node)) continue;
+        if (node.parentElement?.closest('.zd-ai-keyword-decoration, svg, script, style')) continue;
+        let start = node === range.startContainer ? range.startOffset : 0;
+        let end = node === range.endContainer ? range.endOffset : node.nodeValue.length;
+        out += node.nodeValue.slice(start, end);
+      }
+      return out.replace(/[\s\u200b-\u200d\ufeff]/g, '');
+    } catch { return 'x'; }
+  }
+
+  function outsideSiblingHighlight(annotation, wrapper) {
+    const scope = annotation.closest(AI_TEXT_SCOPE) || annotation.parentElement;
+    if (!scope) return null;
+    const all = [...scope.querySelectorAll(AI_HIGHLIGHT_SELECTOR)];
+    for (const attr of AI_HIGHLIGHT_IDS) {
+      const val = annotation.getAttribute(attr);
+      if (!val) continue;
+      const matched = all.find(node => node !== annotation && !wrapper.contains(node) && node.getAttribute(attr) === val);
+      if (matched) return matched;
+    }
+    const ownId = AI_HIGHLIGHT_IDS.map(attr => annotation.getAttribute(attr)).find(Boolean) || '';
+    const idx = all.indexOf(annotation);
+    if (idx < 0) return null;
+    for (const dir of [-1, 1]) {
+      let prev = annotation;
+      for (let i = idx + dir; i >= 0 && i < all.length; i += dir) {
+        const candidate = all[i];
+        const candidateId = AI_HIGHLIGHT_IDS.map(attr => candidate.getAttribute(attr)).find(Boolean) || '';
+        if (ownId && candidateId && ownId !== candidateId) break;
+        if (visibleGapBetween(prev, candidate)) break;
+        if (!wrapper.contains(candidate)) return candidate;
+        prev = candidate;
+      }
+    }
+    return null;
+  }
+
+  function redispatchAnnotationClick(target, event) {
+    const synthetic = new MouseEvent('click', {
+      bubbles: true, cancelable: true, view: window, detail: event.detail || 1,
+      screenX: event.screenX, screenY: event.screenY, clientX: event.clientX, clientY: event.clientY,
+      ctrlKey: event.ctrlKey, altKey: event.altKey, shiftKey: event.shiftKey, metaKey: event.metaKey,
+      button: event.button, buttons: event.buttons
+    });
+    retargetedAnnotationClicks.add(synthetic);
+    target.dispatchEvent(synthetic);
+  }
+
   function cancelAIWordClick(event) {
+    if (retargetedAnnotationClicks.has(event)) return;
     if (event.type === 'keydown' && !['Enter', ' '].includes(event.key)) return;
     const target = event.target instanceof Element ? event.target : event.target.parentElement;
     let word=null;
@@ -273,6 +355,10 @@
       const source=node.classList.contains('zd-ai-keyword-source')?node:aiWordWrappers.get(node);
       const state=source && aiWordStates.get(source);
       if(state && source.isConnected && (node===source || state.wrapper===node && node.contains(source))){word=source;break;}
+    }
+    if(!word) {
+      const fresh=target?.closest?.(AI_WORD);
+      if(fresh) { neutralizeAIWords(fresh); if(aiWordStates.has(fresh))word=fresh; }
     }
     if(!word)return;
     const state=aiWordStates.get(word),href=word.getAttribute('href');
@@ -282,10 +368,31 @@
       neutralizeAIWords(word);
       if(!aiWordStates.has(word))return;
     }
-    const annotation=target.closest('.highlight-wrap,.has-comments,[data-annotation-id],[data-highlight-id],.RichText-Annotation,.ztext-annotation');
-    if(annotation && (word.contains(annotation) || annotation.contains(word)))return;
-    const formatting=target.closest('u,mark');
-    if(formatting && word.contains(formatting))return;
+    const annotation=target.closest(AI_HIGHLIGHT_SELECTOR);
+    if(annotation && annotation.contains(word)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if(event.type==='click' && window.getSelection()?.isCollapsed!==false)redispatchAnnotationClick(annotation,event);
+      return;
+    }
+    if(annotation && word.contains(annotation)) {
+      const sibling=outsideSiblingHighlight(annotation,state.wrapper);
+      if(sibling) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if(event.type==='click' && window.getSelection()?.isCollapsed!==false)redispatchAnnotationClick(sibling,event);
+        return;
+      }
+      if(event.type!=='click') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      // Single-word highlight wrapped inside the neutralized node: prevent link
+      // navigation while letting the highlight handler run without AI markers.
+      event.preventDefault();
+      return;
+    }
     event.preventDefault();
     event.stopImmediatePropagation();
   }
@@ -1189,32 +1296,45 @@
     const enclosing=root.closest('.zd-comment-item');if(enclosing)items.add(enclosing);
     for(const item of items) {
       const previous=commentOwnerStates.get(item),flat=item.classList.contains('zd-comment-flat-head'),head=flat?item:item.querySelector('.zd-comment-head');
-      const author=head?.querySelector('.zd-comment-author');
       const own=node=>node?.closest('.zd-comment-item')===item;
-      const owned=head?[...head.querySelectorAll('.zd-comment-owner-badge[data-zd-owned="true"]')].filter(own):[];
+      const author=head?.querySelector('.zd-comment-author');
+      const relation=[...item.querySelectorAll('.zd-comment-relation')].find(own) || null;
+      const replyTo=relation?(relation.matches('.zd-comment-reply-to')?relation:relation.querySelector('.zd-comment-reply-to')):null;
+      const owned=[...item.querySelectorAll('.zd-comment-owner-badge[data-zd-owned="true"]')].filter(own);
       const sources=new Map();
+      const scope=own(head)&&(!relation||head.contains(relation))?head:item;
       if(own(head) && own(author) && !author.closest('.zd-comment-relation,.zd-comment-reply-to')) {
         const nameLink=author.matches('a[href]')?author:author.querySelector('a[href]');
-        for(const node of head.querySelectorAll('span,a,div')) {
-          if(!own(node) || node===author || node===nameLink || nameLink?.contains(node) || node.closest('.zd-comment-owner-badge,.zd-comment-relation,.zd-comment-reply-to,.zd-comment-tools,.zd-comment-body,button,[role="button"],svg,math'))continue;
+        const replyLink=replyTo?(replyTo.matches('a[href]')?replyTo:replyTo.querySelector('a[href]')):null;
+        for(const node of scope.querySelectorAll('span,a,div')) {
+          if(!own(node) || node===author || node===nameLink || nameLink?.contains(node) || node===replyTo || node===replyLink || replyLink?.contains(node) || node.closest('.zd-comment-owner-badge,.zd-comment-tools,.zd-comment-meta,.zd-comment-body,button,[role="button"],svg,math'))continue;
           if(node.children.length && ![...node.children].every(child=>child.matches('svg') && !child.textContent.trim()))continue;
           const label=node.textContent.replace(/[\u200b-\u200d\ufeff]/g,'').trim();
-          if(/^(?:楼主|作者|答主)$/.test(label))sources.set(label==='楼主'?'thread':'author',node);
+          if(!/^(?:楼主|作者|答主)$/.test(label))continue;
+          const role=label==='楼主'?'thread':'author';
+          if(relation && (relation.contains(node) || !!(relation.compareDocumentPosition(node)&Node.DOCUMENT_POSITION_FOLLOWING)))sources.set('reply:'+role,node);
+          else if(author.contains(node) || !!(author.compareDocumentPosition(node)&Node.DOCUMENT_POSITION_FOLLOWING))sources.set('author:'+role,node);
         }
       }
       // The original native role remains hidden and is the sole evidence. Do
       // not infer ownership from matching nicknames, avatars or profile links.
       if(!sources.size) {for(const badge of previous?.badges?.values() || [])badge.remove();for(const badge of owned)badge.remove();commentOwnerStates.delete(item);continue;}
-      const badges=new Map();let cursor=author;
-      for(const role of ['author','thread'])if(sources.has(role)) {
-        const label=role==='author'?'作者':'楼主';
-        let badge=previous?.badges.get(role);
-        if(!badge?.isConnected) {
-          badge=owned.find(node=>node.dataset.zdCommentRole===role || (!node.dataset.zdCommentRole && node.textContent===label)) || document.createElement('span');
-          badge.className='zd-comment-owner-badge';badge.dataset.zdOwned='true';badge.dataset.zdCommentRole=role;badge.textContent=label;
+      const badges=new Map();
+      for(const [slot,anchor] of [['author',author],['reply',relation]]) {
+        if(!anchor || !own(anchor) || !anchor.parentElement)continue;
+        let cursor=anchor;
+        for(const role of ['author','thread']) {
+          const key=slot+':'+role;
+          if(!sources.has(key))continue;
+          const label=role==='author'?'作者':'楼主';
+          let badge=previous?.badges.get(key);
+          if(!badge?.isConnected) {
+            badge=owned.find(node=>(node.dataset.zdCommentSlot||'author')===slot && (node.dataset.zdCommentRole===role || (!node.dataset.zdCommentRole && node.textContent===label))) || document.createElement('span');
+            badge.className='zd-comment-owner-badge';badge.dataset.zdOwned='true';badge.dataset.zdCommentSlot=slot;badge.dataset.zdCommentRole=role;badge.textContent=label;
+          }
+          if(badge.parentElement!==anchor.parentElement || badge.previousElementSibling!==cursor)cursor.after(badge);
+          badges.set(key,badge);cursor=badge;
         }
-        if(badge.parentElement!==author.parentElement || badge.previousElementSibling!==cursor)cursor.after(badge);
-        badges.set(role,badge);cursor=badge;
       }
       const live=new Set(badges.values());
       for(const badge of new Set([...owned,...(previous?.badges?.values() || [])]))if(!live.has(badge))badge.remove();
@@ -1293,8 +1413,11 @@
         if (record.attributeName === 'class') {
           const old=String(record.oldValue || '').split(/\s+/);
           const newlyReadable=record.target.classList.contains('zd-comment-body') && !old.includes('zd-comment-body');
-          const newlyComment= ['zd-comment-item','zd-comment-head','zd-comment-author','zd-comment-meta'].some(name=>record.target.classList.contains(name) && !old.includes(name));
-          if(!newlyReadable && !newlyComment && !record.target.matches('.RichContent-EntityWord,.zd-badge-source,.zd-ai-keyword-source') && !old.some(name=>['RichContent-EntityWord','zd-badge-source','zd-ai-keyword-source'].includes(name)))continue;
+          const newlyComment= ['zd-comment-item','zd-comment-head','zd-comment-author','zd-comment-relation','zd-comment-reply-to','zd-comment-meta'].some(name=>record.target.classList.contains(name) && !old.includes(name));
+          const aiClass=['RichContent-EntityWord','RichText-SearchWord','SearchWord','zd-badge-source','zd-ai-keyword-source'];
+          const aiNow=aiClass.some(name=>record.target.classList.contains(name));
+          const aiChanged=aiClass.some(name=>record.target.classList.contains(name)!==old.includes(name));
+          if(!newlyReadable && !newlyComment && !aiChanged && !aiNow)continue;
         }
         queue(record.target);
       }
