@@ -1721,6 +1721,8 @@ html body .zd-comment-pin-label { display: inline !important; color: #8a8f98 !im
 .zd-question-title-row .QuestionHeader-title { min-width: 0 !important; flex: 1 1 auto !important; }
 .zd-question-tools { display: flex !important; align-items: center !important; gap: 10px !important; flex: 0 0 auto !important; margin-left: auto !important; white-space: nowrap !important; }
 .zd-question-tools .Button { margin: 0 !important; padding: 0 !important; color: #8a909a !important; font-size: 12px !important; background: none !important; }
+.zd-question-tools .zd-question-comment-proxy { display: inline-flex !important; align-items: center !important; gap: 4px !important; border: 0 !important; line-height: 1.4 !important; cursor: pointer !important; }
+.zd-question-tools .zd-question-comment-proxy svg { width: 14px !important; height: 14px !important; flex: 0 0 auto !important; fill: currentColor !important; }
 .QuestionHeader-detail { margin: 5px 0 0 !important; padding: 0 !important; font-size: 14px !important; line-height: 1.6 !important; }
 .zd-question-campaign, .zd-question-detail-empty, .zd-question-detail-empty-shell,
 .zd-question-detail-original-hidden, .zd-question-detail-control-hidden { display: none !important; }

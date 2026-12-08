@@ -1333,7 +1333,7 @@
     // Invitation UI can mount its search/results after its heading. Revisit
     // that small independent branch, never the surrounding answer list.
     if(!root.closest(actualContent+',.QuestionHeader,'+COMMENT_ROOT)) {
-      for(let parent=scope.parentElement,depth=0;parent&&depth<6;parent=parent.parentElement,depth++) {
+      for(let parent=scope.parentElement,depth=0;parent&&depth<8;parent=parent.parentElement,depth++) {
         if(parent.matches(pageBoundary)||parent.querySelector(protectedModule))break;
         scope=parent;
         if(parent.matches('.Card'))break;
@@ -1343,7 +1343,8 @@
     const exclude=UI_TEXT_EXCLUDE+', '+COMMENT_ROOT+', '+POPOVER+', .zd-card-measure-root, .zd-reading-fallback, .Post-Main, .zd-article-catalog, .AuthorInfo, .AuthorInfo-name, .UserLink, a[href*="/people/"], [data-comment-author], .zd-intro, .zd-owned-intro, .ContentItem-title, .QuestionItem-title, .QuestionHeader-title, .ContentItem-actions, .RichContent-actions, .SearchItem-actions, .SearchResult-actions, .Post-SideActions, .zd-card-actions-row, p, blockquote, pre, li, table, h1, h2, h3, h4, h5, h6';
     const moduleExclude=UI_TEXT_EXCLUDE+', '+COMMENT_ROOT+', '+POPOVER+', .AuthorInfo,.UserLink,a[href*="/people/"],.ProfileHeader,.QuestionHeader,.ContentItem-title,.QuestionItem-title,.ContentItem-actions,.RichContent-actions,.zd-card-actions-row,.zd-intro,.zd-owned-intro';
     const questionReading=/^\/question\/\d+(?:\/?|\/answer\/\d+\/?|\/answers(?:\/[^/]+)?\/?)$/.test(location.pathname);
-    const invitationHeading=value=>/^你可以邀请下面用户[，,]?\s*快速获得回答[。！!]?$/.test(value);
+    const invitationHeading=value=>/^(?:你可以邀请下面用户[，,]?\s*快速获得回答[。！!]?|邀请更多(?:答主|人回答|人)|邀请我的好友|邀请他人(?:作答|回答)|推荐邀请|更好更快获得解答|一键邀请)$/.test(value);
+    const inviteInputMatch=input=>/搜索你想邀请的人|邀请|(?:搜索|查找).{0,12}(?:用户|回答者|答主)/.test(input.getAttribute('placeholder')||input.getAttribute('aria-label')||'');
     const safeModule=node=>!node.matches(pageBoundary+','+protectedModule)&&!node.querySelector(protectedModule);
     if(questionReading) {
       const bannerSelector='.QuestionBanner,.QuestionHeader-banner,.QuestionCampaign,.CampaignBanner,[data-za-module*="Banner" i],[data-za-detail-view-path-module*="Banner" i],[data-testid*="campaign" i]';
@@ -1361,8 +1362,8 @@
       }
       // Official Question invitation renderer owns the search, recommended
       // users, one-click invitation and its own loading state in this root.
-      for(const module of find(scope,'.QuestionInvitation')) {
-        if(!module.closest(moduleExclude)&&!module.matches(actualContent)&&!module.querySelector(actualContent))invitations.add(module);
+      for(const module of find(scope,'.QuestionInvitation,[class*="QuestionInvitation"],[class*="InviteCard"],[class*="InvitePanel"],[data-za-module*="Invitation" i],[data-za-detail-view-path-module*="Invitation" i]')) {
+        if(!module.closest(moduleExclude)&&!module.matches(actualContent)&&!module.querySelector(actualContent)&&safeModule(module))invitations.add(module);
       }
       // "Invited to answer" uses a separate native notification renderer;
       // desktop versions portal it into an anonymous FancyToast shell. Match
@@ -1378,17 +1379,28 @@
         }
         invitations.add(module);
       }
-      for(const heading of find(scope,'div,span,strong,h2,h3,h4')) {
+      const inviteSeeds=new Set();
+      for(const heading of find(scope,'div,span,strong,h2,h3,h4,a,button,[role="tab"],[role="button"]')) {
         const quick=heading.textContent;
-        if(!quick||quick.length>60||!quick.includes('邀请'))continue;
+        if(!quick||quick.length>60||(!quick.includes('邀请')&&!quick.includes('获得解答')))continue;
         if(!invitationHeading(text(heading))||!isLeafLabel(heading)||heading.closest(moduleExclude+',.QuestionInvitation'))continue;
+        inviteSeeds.add(heading);
+      }
+      for(const input of find(scope,'input')) {
+        if(!input.closest(moduleExclude+',.QuestionInvitation,.SearchBar,.zd-search-root')&&inviteInputMatch(input))inviteSeeds.add(input);
+      }
+      for(const seed of inviteSeeds) {
+        if([...invitations].some(existing=>existing.contains(seed)))continue;
         let module=null;
-        for(let parent=heading.parentElement,depth=0;parent&&depth<7;parent=parent.parentElement,depth++) {
+        for(let parent=seed.parentElement,depth=0;parent&&depth<8;parent=parent.parentElement,depth++) {
           if(!safeModule(parent)||parent.closest(UI_TEXT_EXCLUDE+',.QuestionHeader,'+COMMENT_ROOT))break;
-          if(text(parent).length>9000)break;
-          const search=[...parent.querySelectorAll('input')].some(input=>/邀请|(?:搜索|查找).{0,12}(?:用户|回答者|答主)/.test(input.getAttribute('placeholder')||input.getAttribute('aria-label')||''));
+          const parentText=parent.textContent||'';
+          if(parentText.length>12000)break;
+          const search=[...parent.querySelectorAll('input')].some(inviteInputMatch);
           const invite=[...parent.querySelectorAll('button,[role="button"]')].some(control=>/^(?:一键邀请|邀请(?:回答)?|已邀请)$/.test(label(control)));
-          if(search&&invite)module=parent;
+          const hasTab=/邀请更多(?:答主|人回答|人)|邀请我的好友|邀请他人(?:作答|回答)|你可以邀请下面用户|更好更快获得解答/.test(parentText);
+          const hasHelper=/TA\s*已帮助\s*\d+\s*人获得解答|更好更快获得解答/.test(parentText);
+          if((search&&invite)||(hasTab&&(invite||search))||(invite&&hasHelper))module=parent;
           if(parent.matches('.Card')&&module)break;
         }
         if(module)invitations.add(module);
@@ -2262,31 +2274,117 @@
         tools.className = 'zd-question-tools';
         row.append(tools);
       }
-      const chosen = new Map();
+      const isQuestionCommentControl = node => {
+        if (node.closest('.zd-question-tools, .QuestionHeader-detail, .RichText, .ztext')) return false;
+        if (node.matches('[role="button"]') && node.querySelector('button, a[role="button"]')) return false;
+        return /^(?:(?:添加|查看)?评论|\d+(?:\.\d+)?万?\s*(?:条)?\s*评论)(?:\s*\d+)?$/.test(label(node));
+      };
+      const findLiveCommentButton = () => {
+        const scopes = [header];
+        for (const footer of document.querySelectorAll('.QuestionHeader-footer')) {
+          if (!header.contains(footer)) scopes.push(footer);
+        }
+        const found = [];
+        for (const scope of scopes) {
+          for (const node of scope.querySelectorAll('button, a[role="button"], [role="button"]')) {
+            if (isQuestionCommentControl(node)) found.push(node);
+          }
+        }
+        if (!found.length) return null;
+        const inActions = found.filter(node => node.closest('.QuestionHeader-Comment, .QuestionHeader-actions, .QuestionHeader-footer'));
+        const inExpanded = state.detailExpanded
+          ? inActions.filter(node => node.closest('.QuestionHeader-footer, .QuestionHeader-actions')?.querySelector('.zd-question-detail-toggle'))
+          : [];
+        return (inExpanded.length ? inExpanded : inActions.length ? inActions : found).at(-1);
+      };
       const controls = [...header.querySelectorAll('button, a[role="button"], [role="button"]')];
-      controls.sort((a, b) => Number(tools.contains(b)) - Number(tools.contains(a)));
+      const moreInTools = [];
+      const moreFresh = [];
       for (const node of controls) {
-        if (node.closest('.QuestionHeader-detail, .RichText, .ztext')) continue;
+        if (node.closest('.QuestionHeader-detail, .RichText, .ztext') || node.matches('.zd-question-comment-proxy')) continue;
         if (node.matches('[role="button"]') && node.querySelector('button, a[role="button"]')) continue;
         const value = label(node);
         if (/^(?:[+＋]\s*)?(?:关注问题|已关注|写回答|邀请回答|好问题|分享)(?:\s*\d+)?$/.test(value)) {
           hide(node);
           continue;
         }
-        const category = /^(?:(?:添加|查看)?评论|\d+(?:\.\d+)?万?\s*(?:条)?\s*评论)(?:\s*\d+)?$/.test(value) ? 'comment' : moreControl(node) ? 'more' : null;
-        if (category) {
-          let wrapper = category === 'more' ? node.closest('.Popover') || node : node;
-          if (wrapper.contains(tools) || wrapper.closest('.QuestionHeader') !== header) wrapper = node;
-          const existing = chosen.get(category);
-          if (existing) {
-            if (existing !== wrapper && !existing.contains(wrapper) && !wrapper.contains(existing)) hide(wrapper);
-            continue;
-          }
-          chosen.set(category, wrapper);
-          wrapper.classList.remove('zd-layout-hidden');
-          node.classList.remove('zd-layout-hidden');
-          if (!tools.contains(wrapper)) tools.append(wrapper);
+        if (/^(?:(?:添加|查看)?评论|\d+(?:\.\d+)?万?\s*(?:条)?\s*评论)(?:\s*\d+)?$/.test(value)) {
+          if (tools.contains(node)) node.remove();
+          else hide(node);
+          continue;
         }
+        if (moreControl(node)) {
+          let wrapper = node.closest('.Popover') || node;
+          if (wrapper.contains(tools) || wrapper.closest('.QuestionHeader') !== header) wrapper = node;
+          if (tools.contains(wrapper)) {
+            if (!moreInTools.includes(wrapper)) moreInTools.push(wrapper);
+          } else if (wrapper.dataset.zdIgnoredMore !== 'true') {
+            if (!moreFresh.includes(wrapper)) moreFresh.push(wrapper);
+          }
+        }
+      }
+      if (moreFresh.length) {
+        // React remounted QuestionHeader-actions (e.g. on expand/collapse):
+        // drop stale moved wrappers and adopt the freshly mounted live one.
+        for (const stale of moreInTools) stale.remove();
+        const chosenMore = moreFresh.at(-1);
+        for (const extra of moreFresh) {
+          if (extra !== chosenMore) { extra.dataset.zdIgnoredMore = 'true'; hide(extra); }
+        }
+        chosenMore.classList.remove('zd-layout-hidden');
+        for (const btn of chosenMore.querySelectorAll('button, [role="button"]')) btn.classList.remove('zd-layout-hidden');
+        if (!tools.contains(chosenMore)) tools.append(chosenMore);
+      } else if (moreInTools.length > 1) {
+        for (const extra of moreInTools.slice(0, -1)) extra.remove();
+      }
+      const liveComment = findLiveCommentButton();
+      if (liveComment) {
+        let proxy = state.commentProxy;
+        if (!proxy?.isConnected || !tools.contains(proxy)) {
+          proxy = tools.querySelector('.zd-question-comment-proxy') || document.createElement('button');
+          proxy.type = 'button';
+          proxy.className = 'Button Button--plain zd-question-comment-proxy';
+          proxy.dataset.zdOwned = 'true';
+          if (!proxy.dataset.zdBound) {
+            proxy.dataset.zdBound = 'true';
+            proxy.addEventListener('click', event => {
+              event.preventDefault();
+              event.stopPropagation();
+              const target = findLiveCommentButton();
+              if (target?.isConnected) target.click();
+            });
+          }
+          state.commentProxy = proxy;
+        }
+        const commentLabel = text(liveComment) || label(liveComment) || '添加评论';
+        const nativeIcon = liveComment.querySelector('svg');
+        const iconSig = nativeIcon ? nativeIcon.outerHTML : 'default';
+        if (proxy.dataset.zdIconSig !== iconSig || proxy.dataset.zdCommentLabel !== commentLabel) {
+          proxy.dataset.zdIconSig = iconSig;
+          proxy.dataset.zdCommentLabel = commentLabel;
+          let iconEl;
+          if (nativeIcon) {
+            iconEl = nativeIcon.cloneNode(true);
+            iconEl.setAttribute('aria-hidden', 'true');
+          } else {
+            iconEl = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            iconEl.setAttribute('viewBox', '0 0 24 24');
+            iconEl.setAttribute('width', '14');
+            iconEl.setAttribute('height', '14');
+            iconEl.setAttribute('fill', 'currentColor');
+            iconEl.setAttribute('aria-hidden', 'true');
+            const p = document.createElementNS(iconEl.namespaceURI, 'path');
+            p.setAttribute('d', 'M12 2.75a9.25 9.25 0 1 0 4.737 17.197l2.643.817a1 1 0 0 0 1.25-1.25l-.8-2.588A9.25 9.25 0 0 0 12 2.75Z');
+            iconEl.append(p);
+          }
+          const span = document.createElement('span');
+          span.textContent = commentLabel;
+          proxy.replaceChildren(iconEl, span);
+          proxy.setAttribute('aria-label', commentLabel);
+        }
+        if (tools.firstElementChild !== proxy) tools.prepend(proxy);
+      } else if (state.commentProxy?.isConnected) {
+        state.commentProxy.remove();
       }
       for (const old of header.querySelectorAll('.zd-question-tools')) {
         if (old === tools) continue;
@@ -3288,7 +3386,7 @@
     });
     const userPopoverRoots=[...pendingUserPopoverRoots];pendingUserPopoverRoots.clear();
     let pageChanged = false;
-    const pageStructSelector = '.ProfileHeader,.Profile-main,.Topstory-container,.QuestionPage,.QuestionHeader,.AppHeader,.ColumnPageHeader';
+    const pageStructSelector = '.ProfileHeader,.Profile-main,.Topstory-container,.QuestionPage,.QuestionHeader,.QuestionHeader-footer,.AppHeader,.ColumnPageHeader';
     for (const root of roots) {
       if (!root.isConnected) continue;
       if (root === document.body) {
@@ -3297,7 +3395,7 @@
         pageChanged = true;
       } else if (!root.matches('.Modal,.Modal-content,[role="dialog"],.CommentsV2,.Comments-container,.CommentListV2,.CommentList,.zd-comments-scope,.TopstoryItem,.AnswerItem,.ArticleItem,.PinItem,.SearchResult-Card,.zd-reader-card,.Popover-content,.Tooltip-content,[role="tooltip"],[role="listbox"],.zd-search-panel,.zd-annotation-shell') &&
         !root.closest(COMMENT_ROOT + ',.Topstory-mainColumn,.QuestionAnswers,.AnswerItem,.ArticleItem,.PinItem,.zd-reader-card,.Popover-content,.Tooltip-content') &&
-        (root.matches(pageStructSelector) || root.closest('.QuestionHeader,.AppHeader,.ColumnPageHeader') || root.querySelector(pageStructSelector))) {
+        (root.matches(pageStructSelector) || root.closest('.QuestionHeader,.QuestionHeader-footer,.AppHeader,.ColumnPageHeader') || root.querySelector(pageStructSelector))) {
         pageChanged = true;
       }
       run(root);
@@ -3340,7 +3438,7 @@
         const element=record.target.parentElement;
         if(!element || element.closest(OWNED_SKIP)) continue;
         if(element.closest(CREATION_OWNED) || element.textContent?.includes('创作声明') && /^创作声明(?:\s*[:：].*)?$/.test(text(element)) && !element.closest(CREATION_EXCLUDE)){queue(element);continue;}
-        if(element.closest('.QuestionRichText,.QuestionHeader-detail')){queue(element);continue;}
+        if(element.closest('.QuestionRichText,.QuestionHeader-detail,.QuestionHeader-actions,.QuestionHeader-Comment,.QuestionHeader-footer')){queue(element);continue;}
         if(element.closest(COMMENT_ROOT) && !element.closest('[contenteditable="true"],.Editable'))queue(element);
         continue;
       }
