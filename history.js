@@ -141,14 +141,28 @@
   document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(isSource)schedule();else synchronize(true);}});
   const observe=()=>{
     if(!document.body)return;
-    new MutationObserver(changes=>{
-      for(const change of changes) {
-        const node=change.target.nodeType===Node.ELEMENT_NODE?change.target:change.target.parentElement;
-        if(node?.closest('#js-initialData')){initialDirty=true;identityBlocked=false;lastPublished='';lastRead=0;schedule();continue;}
-        if(node?.closest('.SearchBar,.AppHeader-profileEntry,.AppHeaderProfileMenu,.SearchBar-menu,.SearchBar-menuContainer')){schedule();continue;}
-        if([...change.addedNodes].some(node=>node instanceof Element&&node.matches('#js-initialData,.SearchBar,.AppHeader-profileAvatar'))){schedule();}
+    const watched=new WeakSet();
+    const onInitial=()=>{initialDirty=true;identityBlocked=false;lastPublished='';lastRead=0;schedule();};
+    const initialObserver=new MutationObserver(onInitial);
+    const headerObserver=new MutationObserver(schedule);
+    const attach=()=>{
+      const dataNode=document.getElementById('js-initialData');
+      if(dataNode&&!watched.has(dataNode)){watched.add(dataNode);initialObserver.observe(dataNode,{childList:true,characterData:true,subtree:true});}
+      for(const header of document.querySelectorAll('.AppHeader,.ColumnPageHeader')) {
+        if(!watched.has(header)){watched.add(header);headerObserver.observe(header,{childList:true,subtree:true});}
       }
-    }).observe(document.documentElement,{childList:true,subtree:true,characterData:true});
+    };
+    attach();
+    new MutationObserver(changes=>{
+      let found=false;
+      for(const change of changes) {
+        for(const node of change.addedNodes) {
+          if(!(node instanceof Element))continue;
+          if(node.id==='js-initialData'||node.matches('.AppHeader,.ColumnPageHeader')){found=true;if(node.id==='js-initialData')onInitial();else schedule();}
+        }
+      }
+      if(found)attach();
+    }).observe(document.body,{childList:true});
   };
   globalThis.__ZD_HISTORY__={refresh:()=>synchronize(true)};
   observe();schedule();if(!isSource)synchronize(true);

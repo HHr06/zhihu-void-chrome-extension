@@ -843,20 +843,24 @@
     const rows=Math.max(1,Math.min(3,Math.ceil((probe.getBoundingClientRect().height-.1)/(parseFloat(style.lineHeight)||24.75))));probe.remove();
     state.titleReadingKey=key;state.titleReadingCount=rows;return rows;
   }
-  function ensureLineProbe(state,width) {
+  function createLineProbeNode(state,width,font) {
     const titleKey=(state.titleRowMedia||[state.titleMedia]).filter(Boolean).map(item=>item.key+'|'+imageEntryLabel(item)).join(';');
-    if(state.lineProbe?.isConnected && state.probeHTML===state.data.html && state.probeTitleKey===titleKey)return state.lineProbe;
+    if(state.lineProbe?.isConnected && state.probeHTML===state.data.html && state.probeTitleKey===titleKey)return {probe:state.lineProbe,fresh:false};
     state.lineProbe?.remove();
     const host=readingMeasureHost();
     const probe=document.createElement('div');
     probe.className='RichText ztext zd-card-body zd-owned-content zd-card-line-probe zd-card-line-measure';
     probe.style.setProperty('--zd-card-measure-width',width+'px');
-    probe.style.setProperty('font',getComputedStyle(state.body).font,'important');
+    probe.style.setProperty('font',font || getComputedStyle(state.body).font,'important');
     probe.append(DATA.fragment(state.data.html));
     for(const node of probe.querySelectorAll('[id],script,style,noscript')) {
       if(node.matches('script,style,noscript'))node.remove();else node.removeAttribute('id');
     }
     host.append(probe);
+    state.lineProbe=probe;state.probeHTML=state.data.html;state.probeTitleKey=titleKey;
+    return {probe,fresh:true};
+  }
+  function finalizeLineProbeNode(state,probe) {
     markTitleDuplicates(state,[probe],true);
     markTitleLeading(state,[probe],true);
     const media=summaryMedia(probe,true);
@@ -871,9 +875,36 @@
     for(const image of probe.querySelectorAll('.LinkCard img,.LinkCardV2 img,.zd-link-embed img'))image.remove();
     normalizeProbeMedia(probe,labels);
     probe.classList.remove('zd-card-line-measure');probe.hidden=true;
-    const invalidate=()=>{if(state.card.isConnected){state.lineKey='';schedule();}};
+    const invalidate=()=>{if(state.card.isConnected){state.lineKey='';schedule(state.card);}};
     probe.addEventListener('load',invalidate,true);probe.addEventListener('error',invalidate,true);
-    state.lineProbe=probe;state.probeHTML=state.data.html;state.probeTitleKey=titleKey;return probe;
+  }
+  function ensureLineProbe(state,width,font) {
+    const {probe,fresh}=createLineProbeNode(state,width,font);
+    if(fresh)finalizeLineProbeNode(state,probe);
+    return probe;
+  }
+  function measureRenderedLinesOnly(body) {
+    const lineHeight=parseFloat(getComputedStyle(body).lineHeight)||24.75,centers=[];
+    const add=rect=>{
+      if(!rect.height)return;
+      const center=(rect.top+rect.bottom)/2;
+      if(!centers.some(previous=>Math.abs(previous-center)<=lineHeight*.55))centers.push(center);
+    };
+    const ignored=OVERLAY+',script,style,noscript,.zd-image-source,.zd-media-source,.zd-title-media-duplicate,.zd-title-leading-source,.zd-title-native-source,.zd-title-media-line,.zd-card-probe-caption';
+    const math='math,.katex,.MathJax,mjx-container';
+    const walker=document.createTreeWalker(body,NodeFilter.SHOW_TEXT);
+    while(walker.nextNode() && centers.length<3) {
+      const node=walker.currentNode;if(!node.nodeValue.trim() || node.parentElement.closest(ignored+','+math))continue;
+      const range=document.createRange();range.selectNodeContents(node);
+      for(const rect of range.getClientRects()) {if(rect.width)add(rect);if(centers.length>=3)break;}
+    }
+    for(const node of body.querySelectorAll('br,img,'+math)) {
+      if(centers.length>=3)break;
+      if(node.closest(ignored) || node.parentElement?.closest(math))continue;
+      if(node.tagName==='BR'){const range=document.createRange();range.selectNode(node);for(const rect of range.getClientRects())add(rect);}
+      else {const rect=node.getBoundingClientRect();if(rect.width)add(rect);}
+    }
+    return Math.min(3,centers.length);
   }
   function renderedLines(body,width) {
     const wasHidden=body.hidden,wasNativeHidden=body.classList.contains('zd-native-body-hidden'),wasNativeClipped=body.classList.contains('zd-native-collapsed');
@@ -882,27 +913,7 @@
     body.style.setProperty('--zd-card-measure-width',width+'px');
     let count=0;
     try {
-      const lineHeight=parseFloat(getComputedStyle(body).lineHeight)||24.75,centers=[];
-      const add=rect=>{
-        if(!rect.height)return;
-        const center=(rect.top+rect.bottom)/2;
-        if(!centers.some(previous=>Math.abs(previous-center)<=lineHeight*.55))centers.push(center);
-      };
-      const ignored=OVERLAY+',script,style,noscript,.zd-image-source,.zd-media-source,.zd-title-media-duplicate,.zd-title-leading-source,.zd-title-native-source,.zd-title-media-line,.zd-card-probe-caption';
-      const math='math,.katex,.MathJax,mjx-container';
-      const walker=document.createTreeWalker(body,NodeFilter.SHOW_TEXT);
-      while(walker.nextNode() && centers.length<3) {
-        const node=walker.currentNode;if(!node.nodeValue.trim() || node.parentElement.closest(ignored+','+math))continue;
-        const range=document.createRange();range.selectNodeContents(node);
-        for(const rect of range.getClientRects()) {if(rect.width)add(rect);if(centers.length>=3)break;}
-      }
-      for(const node of body.querySelectorAll('br,img,'+math)) {
-        if(centers.length>=3)break;
-        if(node.closest(ignored) || node.parentElement?.closest(math))continue;
-        if(node.tagName==='BR'){const range=document.createRange();range.selectNode(node);for(const rect of range.getClientRects())add(rect);}
-        else {const rect=node.getBoundingClientRect();if(rect.width)add(rect);}
-      }
-      count=Math.min(3,centers.length);
+      count=measureRenderedLinesOnly(body);
     } finally {
       body.classList.remove('zd-card-line-measure');body.hidden=wasHidden;
       if(wasNativeHidden)body.classList.add('zd-native-body-hidden');
@@ -912,33 +923,121 @@
     return count;
   }
   function updateReadingPolicy(state) {
-    state.fixedOpenDetail=articleDetail(state.card);
-    state.card.classList.toggle('zd-article-detail',state.fixedOpenDetail);
-    if(state.fixedOpenDetail) {
-      state.card.classList.remove('zd-title-media-multiline');
-      state.expanded=true;state.linesKnown=true;state.fixedShort=false;
-      if(!state.card.classList.contains('zd-fixed-open'))state.card.classList.add('zd-fixed-open');
-      state.card.dataset.zdLinePolicy='article';
-      delete state.card.dataset.zdBodyLines;
-      state.lineSource=state.body;state.lineSignature=readingSignature(state.body);
-      return;
+    updateReadingPoliciesBatch([state]);
+  }
+  function updateReadingPoliciesBatch(batchStates) {
+    const candidates=[];
+    for(const state of batchStates) {
+      state.fixedOpenDetail=articleDetail(state.card);
+      state.card.classList.toggle('zd-article-detail',state.fixedOpenDetail);
+      if(state.fixedOpenDetail) {
+        state.card.classList.remove('zd-title-media-multiline');
+        state.expanded=true;state.linesKnown=true;state.fixedShort=false;
+        if(!state.card.classList.contains('zd-fixed-open'))state.card.classList.add('zd-fixed-open');
+        state.card.dataset.zdLinePolicy='article';
+        delete state.card.dataset.zdBodyLines;
+        state.lineSource=state.body;state.lineSignature=readingSignature(state.body);
+        continue;
+      }
+      if(!state.nativeFull && !state.data?.html)continue;
+      candidates.push({state,width:0,font:'',titleRows:0,titleStyle:null,titleProbe:null,source:null,signature:'',key:''});
     }
-    const width=readingWidth(state);if(!width)return;
-    const source=state.nativeFull?state.body:state.data?.html?ensureLineProbe(state,width):null;
-    if(!source)return;
-    const signature=readingSignature(source),font=getComputedStyle(state.body).font,titleRows=titleReadingLines(state,width),key=Math.round(width*10)/10+'|'+font+'|'+titleRows+'|'+signature;
-    state.card.classList.toggle('zd-title-media-multiline',titleRows>=2);
-    if(state.lineSource!==source || state.lineKey!==key) {
-      state.readableLines=Math.min(3,renderedLines(source,width)+titleRows);
-      state.lineSource=source;state.lineKey=key;state.lineSignature=signature;
+    if(!candidates.length)return;
+    // Phase 1 (Read): batch readingWidth + body font + titleMediaLine computed style.
+    for(const item of candidates) {
+      item.width=readingWidth(item.state);
+      if(!item.width)continue;
+      item.font=getComputedStyle(item.state.body).font;
+      if(item.state.titleMediaLine?.isConnected) {
+        const s=getComputedStyle(item.state.titleMediaLine);
+        item.titleStyle={font:s.font,letterSpacing:s.letterSpacing,wordSpacing:s.wordSpacing,lineHeight:parseFloat(s.lineHeight)||24.75};
+      }
     }
-    const previous=state.fixedShort,known=state.linesKnown;
-    state.linesKnown=true;state.fixedShort=state.readableLines<=2;
-    if(state.fixedShort)state.expanded=true;
-    else if(previous || !known&&!state.userToggled){state.expanded=false;state.userToggled=false;}
-    state.card.classList.toggle('zd-fixed-open',state.fixedShort);
-    state.card.dataset.zdBodyLines=String(state.readableLines);
-    state.card.dataset.zdLinePolicy=state.fixedShort?'fixed':'toggle';
+    // Phase 2 (Write): create any needed title media probes & fresh API line probes.
+    const titleProbes=[];
+    const freshProbes=[];
+    for(const item of candidates) {
+      if(!item.width)continue;
+      const {state,width}=item;
+      if(item.titleStyle) {
+        const labels=(state.titleRowMedia||[]).map(imageEntryLabel);
+        const tkey=Math.round(width*10)/10+'|'+item.titleStyle.font+'|'+item.titleStyle.letterSpacing+'|'+item.titleStyle.wordSpacing+'|'+JSON.stringify(labels);
+        if(state.titleReadingKey===tkey) {
+          item.titleRows=state.titleReadingCount;
+        } else {
+          const probe=document.createElement('div');probe.className='zd-title-media-line';
+          for(const [name,value]of Object.entries({width:width+'px',height:'auto','white-space':'normal',overflow:'visible','overflow-wrap':'anywhere',font:item.titleStyle.font,'letter-spacing':item.titleStyle.letterSpacing,'word-spacing':item.titleStyle.wordSpacing}))probe.style.setProperty(name,value,'important');
+          for(const label of labels){const span=document.createElement('span');span.className='zd-image-placeholder';span.textContent=label;span.style.setProperty('white-space','normal','important');span.style.setProperty('overflow-wrap','anywhere','important');probe.append(span);}
+          readingMeasureHost().append(probe);
+          item.titleProbe={probe,tkey};
+          titleProbes.push(item);
+        }
+      }
+      if(!state.nativeFull && state.data?.html) {
+        const created=createLineProbeNode(state,width,item.font);
+        item.source=created.probe;
+        if(created.fresh)freshProbes.push(item);
+      } else if(state.nativeFull) {
+        item.source=state.body;
+      }
+    }
+    // Phase 2b (Read): measure any title probes and finalize fresh API probes (sharing one style recalc).
+    if(titleProbes.length) {
+      for(const item of titleProbes) {
+        const rows=Math.max(1,Math.min(3,Math.ceil((item.titleProbe.probe.getBoundingClientRect().height-.1)/item.titleStyle.lineHeight)));
+        item.state.titleReadingKey=item.titleProbe.tkey;item.state.titleReadingCount=rows;item.titleRows=rows;
+      }
+      for(const item of titleProbes)item.titleProbe.probe.remove();
+    }
+    for(const item of freshProbes)finalizeLineProbeNode(item.state,item.source);
+    // Phase 3 (Write): reveal all sources needing rendered-line measurement in one batch.
+    const toMeasure=[];
+    for(const item of candidates) {
+      if(!item.width || !item.source)continue;
+      const {state,width,font,titleRows,source}=item;
+      item.signature=readingSignature(source);
+      item.key=Math.round(width*10)/10+'|'+font+'|'+titleRows+'|'+item.signature;
+      state.card.classList.toggle('zd-title-media-multiline',titleRows>=2);
+      if(state.lineSource!==source || state.lineKey!==item.key) {
+        const wasHidden=source.hidden,wasNativeHidden=source.classList.contains('zd-native-body-hidden'),wasNativeClipped=source.classList.contains('zd-native-collapsed');
+        const oldWidth=source.style.getPropertyValue('--zd-card-measure-width'),oldPriority=source.style.getPropertyPriority('--zd-card-measure-width');
+        source.hidden=false;source.classList.remove('zd-native-body-hidden','zd-native-collapsed');source.classList.add('zd-card-line-measure');
+        source.style.setProperty('--zd-card-measure-width',width+'px');
+        toMeasure.push({item,source,wasHidden,wasNativeHidden,wasNativeClipped,oldWidth,oldPriority,lines:0});
+      }
+    }
+    // Phase 4 (Read): measure rendered lines for all revealed sources in one single layout.
+    if(toMeasure.length) {
+      try {
+        for(const entry of toMeasure)entry.lines=measureRenderedLinesOnly(entry.source);
+      } finally {
+        // Phase 5 (Write): restore all measured sources.
+        for(const entry of toMeasure) {
+          const {source}=entry;
+          source.classList.remove('zd-card-line-measure');source.hidden=entry.wasHidden;
+          if(entry.wasNativeHidden)source.classList.add('zd-native-body-hidden');
+          if(entry.wasNativeClipped)source.classList.add('zd-native-collapsed');
+          if(entry.oldWidth)source.style.setProperty('--zd-card-measure-width',entry.oldWidth,entry.oldPriority);else source.style.removeProperty('--zd-card-measure-width');
+        }
+      }
+      for(const entry of toMeasure) {
+        const {item}=entry;
+        item.state.readableLines=Math.min(3,entry.lines+item.titleRows);
+        item.state.lineSource=item.source;item.state.lineKey=item.key;item.state.lineSignature=item.signature;
+      }
+    }
+    // Phase 6 (Write): update card policy flags & attributes.
+    for(const item of candidates) {
+      if(!item.width || !item.source)continue;
+      const {state}=item;
+      const previous=state.fixedShort,known=state.linesKnown;
+      state.linesKnown=true;state.fixedShort=state.readableLines<=2;
+      if(state.fixedShort)state.expanded=true;
+      else if(previous || !known&&!state.userToggled){state.expanded=false;state.userToggled=false;}
+      state.card.classList.toggle('zd-fixed-open',state.fixedShort);
+      state.card.dataset.zdBodyLines=String(state.readableLines);
+      state.card.dataset.zdLinePolicy=state.fixedShort?'fixed':'toggle';
+    }
   }
   function syncCardToggle(state) {
     const rows=actionRows(state);state.cardToggles ||= new Map();
@@ -982,14 +1081,30 @@
     owners.add(state);state.paidOuter=state.outer;
     state.outer.classList.add('zd-card-paid-filtered');
   }
-  function setFullData(state,data) {
+  function settleDataPaint(state) {
+    if(!state.dataLoadSettled)return;
+    state.dataLoadSettled=false;
+    const release=state.initialDataPaintRelease;
+    if(release) {
+      const more=currentState(state) && state.fixedShort && !state.nativeFull && !state.loadingNative ? moreButton(state.card) : null;
+      if(!more || more.matches('a[href]')) {
+        state.initialDataPaintRelease=null;
+        release();
+      }
+    }
+    globalThis.__ZD_INITIAL_PAINT__?.ready?.();
+  }
+  function setFullData(state,data,fromNative=false) {
     if(!currentState(state) || (data.ref?.key && data.ref.key!==state.ref.key)) return;
-    if(data.isPaid) {filterPaidOuter(state);state.widget?.remove();return;}
+    if(data.isPaid) {filterPaidOuter(state);state.widget?.remove();releaseInitialDataPaint(state);globalThis.__ZD_INITIAL_PAINT__?.ready?.();return;}
     releasePaidOuter(state);
     state.data=data;state.full=true;state.contentUnavailable=false;
     state.card.dataset.zdFullSource=data.source;
     state.card.dataset.zdFullLength=String((data.plain||DATA.text(data.html)).length);
-    updateIntro(state);apply(state);schedule();
+    if(!fromNative) {
+      updateIntro(state);
+      schedule(state.card);
+    }
   }
   function releaseInitialPaint(state) {
     const release=state.initialPaintRelease;state.initialPaintRelease=null;release?.();
@@ -1014,7 +1129,7 @@
     state.nativeFull=true;
     state.acceptedNativeBody=body;
     releaseInitialPaint(state);
-    if(!state.full && state.nativeFallbackAllowed) setFullData(state,{html:body.innerHTML,plain:body.textContent,author:{},source:'native-full',ref:state.ref});
+    if(!state.full && state.nativeFallbackAllowed) setFullData(state,{html:body.innerHTML,plain:body.textContent,author:{},source:'native-full',ref:state.ref},true);
     return true;
   }
   function hydrateNative(state) {
@@ -1029,7 +1144,7 @@
     releaseInitialDataPaint(state);
     state.initialPaintRelease=releasePaint;
     state.loadingNative=true;more.click();
-    setTimeout(()=>{releasePaint?.();if(state.initialPaintRelease===releasePaint)state.initialPaintRelease=null;if(!currentState(state))return;state.loadingNative=false;acceptNativeFull(state);schedule();},1800);
+    setTimeout(()=>{releasePaint?.();if(state.initialPaintRelease===releasePaint)state.initialPaintRelease=null;if(!currentState(state))return;state.loadingNative=false;acceptNativeFull(state);schedule(state.card);},1800);
   }
   function loadFull(state) {
     if(state.requested || state.outer.matches('.zd-paid-hidden,.zd-paid-filtered')) return;
@@ -1038,35 +1153,28 @@
     // that loader instead of sending the video id to the answers endpoint.
     if(state.ref.kind==='zvideo') {
       state.nativeFallbackAllowed=true;state.contentUnavailable=true;
-      hydrateNative(state);apply(state);schedule();return;
+      hydrateNative(state);schedule(state.card);return;
     }
     const releaseDataPaint=globalThis.__ZD_INITIAL_PAINT__?.hold?.();
     state.initialDataPaintRelease=releaseDataPaint;
-    DATA.load(state.ref).then(data=>setFullData(state,data)).catch(()=>{
-      if(!currentState(state))return;
+    DATA.load(state.ref).then(data=>{
+      state.dataLoadSettled=true;
+      setFullData(state,data);
+      if(!currentState(state)){releaseInitialDataPaint(state);globalThis.__ZD_INITIAL_PAINT__?.ready?.();}
+    }).catch(()=>{
+      if(!currentState(state)){releaseInitialDataPaint(state);globalThis.__ZD_INITIAL_PAINT__?.ready?.();return;}
       state.card.dataset.zdFullSource='unavailable';
       state.nativeFallbackAllowed=true;
       state.contentUnavailable=true;
+      state.dataLoadSettled=true;
       // If an endpoint refuses a request, ask the page's existing full-content
       // loader. Never substitute its abbreviated excerpt for full text.
-      hydrateNative(state);apply(state);schedule();
-    }).finally(()=>{
-      const more=currentState(state) && state.fixedShort && !state.nativeFull && !state.loadingNative ? moreButton(state.card) : null;
-      // apply() already scheduled the original native hydration. Keep the data
-      // hold until that existing rAF obtains its native hold; never click More
-      // earlier or add another click just to manage presentation.
-      if(!more || more.matches('a[href]')) {
-        releaseDataPaint?.();
-        if(state.initialDataPaintRelease===releaseDataPaint)state.initialDataPaintRelease=null;
-      }
-      globalThis.__ZD_INITIAL_PAINT__?.ready?.();
+      hydrateNative(state);schedule(state.card);
     });
   }
-  function apply(state) {
+  function applyAfterPolicy(state) {
     const {card}=state;
     const unavailable=state.contentUnavailable && !state.full && !state.nativeFull;
-    syncTitleMedia(state);
-    updateReadingPolicy(state);
     updateMediaSummary(state);
     card.classList.toggle('zd-expanded',state.expanded);card.classList.toggle('zd-collapsed',!state.expanded);
     const expandedValue=String(state.expanded);
@@ -1104,15 +1212,25 @@
       state.shortHydrated=true;
       requestAnimationFrame(()=>{if(state.card.isConnected)hydrateNative(state);});
     }
+    if(state.dataLoadSettled)settleDataPaint(state);
   }
-  function prepare(card) {
-    if(card.parentElement?.closest(CARD) || card.closest(COMMENTS+',.zd-card-measure-root')) return;
-    const body=nativeBody(card);if(!body)return;
+  function applyBatch(batchStates) {
+    if(!batchStates.length)return;
+    for(const state of batchStates)syncTitleMedia(state);
+    updateReadingPoliciesBatch(batchStates);
+    for(const state of batchStates)applyAfterPolicy(state);
+  }
+  function apply(state) {
+    applyBatch([state]);
+  }
+  function prepareSetup(card) {
+    if(card.parentElement?.closest(CARD) || card.closest(COMMENTS+',.zd-card-measure-root')) return null;
+    const body=nativeBody(card);if(!body)return null;
     const ref=cardIdentity(card);
     let state=states.get(card);
     if(state && state.ref.key!==ref.key){releasePaidOuter(state);disposeReadingPolicy(state);resize.unobserve(state.outer);visible.unobserve(card);state.widget?.remove();state.hoverCard?.remove();state.intro?.remove();state.summary.remove();state.mediaSummary?.remove();state.fallback?.remove();states.delete(card);state=null;}
     if(!state) {
-      const summary=document.createElement('div');summary.className='zd-card-summary';
+      const summary=document.createElement('div');summary.className='zd-card-summary';summary.dataset.zdOwned='true';
       const anchor=body.closest('.RichContent-inner') || body;anchor.before(summary);
       state={card,outer:outerCard(card),body,ref,summary,expanded:card.matches('.Post-Main'),full:false,requested:false,nativeFull:false,nativeExcerpt:textOf(body),loadingNative:false,nativeFallbackAllowed:ref.kind==='question'};
       states.set(card,state);card.classList.add('zd-reader-card');card.dataset.zdContentKey=ref.key;
@@ -1129,7 +1247,12 @@
     if(shell && shell.closest(CARD)===card)shell.classList.add('zd-card-reading-shell');
     const titles=card.querySelectorAll('.ContentItem-title');
     for(const title of titles.length?titles:card.querySelectorAll('.QuestionItem-title')) title.classList.add('zd-card-title');
-    updateIntro(state);updateVotes(state);alignActions(state);acceptNativeFull(state);apply(state);
+    updateIntro(state);updateVotes(state);alignActions(state);acceptNativeFull(state);
+    return state;
+  }
+  function prepare(card) {
+    const state=prepareSetup(card);
+    if(state)apply(state);
   }
   function currentState(state) {
     return states.get(state.card)===state && state.card.isConnected && !state.card.parentElement?.closest(CARD) && !state.card.closest(COMMENTS+',.zd-card-measure-root') && cardIdentity(state.card).key===state.ref.key;
@@ -1140,48 +1263,69 @@
   }
   function positionVotes() {
     voteFrame=0;
-    const css=getComputedStyle(document.documentElement),gap=parseFloat(css.getPropertyValue('--zd-rail-gap'))||10;
-    const layer=voteLayer?.isConnected?voteLayer:null,origin=layer?.getBoundingClientRect();
-    const onSearch=/^\/search(?:\/|$)/.test(location.pathname);
-    const searchRoot=onSearch?[...document.querySelectorAll('.Search-container,.SearchMain,.SearchMain-mainColumn,.SearchResults,.SearchResult-list')].find(node=>{
-      const rect=node.getBoundingClientRect();
-      return rect.width>0 && rect.right>0 && rect.left<innerWidth && (!node.checkVisibility || node.checkVisibility({checkVisibilityCSS:true,checkOpacity:true}));
-    }):null;
+    if(!states.size)return;
+    const floating=[];
+    let portal=null;
+    // Phase 1: structural DOM moves & article-detail visibility (no layout reads).
     for(const state of states.values()) {
       if(!state.widget)continue;
       if(articleDetail(state.card)) {
         if(!state.widget.classList.contains('zd-article-votes'))state.widget.classList.add('zd-article-votes');
         if(state.widget.parentElement!==state.card)state.card.prepend(state.widget);
         state.widget.style.removeProperty('left');state.widget.style.removeProperty('top');
-        state.widget.hidden=!state.card.isConnected || !!state.outer.closest('.zd-hidden,.zd-layout-hidden,.zd-paid-hidden,.zd-paid-filtered');
+        const hidden=!state.card.isConnected || !!state.outer.closest('.zd-hidden,.zd-layout-hidden,.zd-paid-hidden,.zd-paid-filtered');
+        if(state.widget.hidden!==hidden)state.widget.hidden=hidden;
         continue;
       }
+      if(!portal)portal=ensureVoteLayer();
       if(state.widget.classList.contains('zd-article-votes')) {
-        state.widget.classList.remove('zd-article-votes');ensureVoteLayer().append(state.widget);
-      }
-      const portal=ensureVoteLayer();
-      if(state.widget.parentElement!==portal)portal.append(state.widget);
-      const layerRect=portal===layer?origin:portal.getBoundingClientRect();
-      const rect=state.outer.getBoundingClientRect(),cardRect=state.card.getBoundingClientRect(),horizontal=railBoundary(state).getBoundingClientRect();
-      // SPA navigation retains some previous-page cards offscreen. Their
-      // vertical ranges still overlap the viewport; clamping a negative x to
-      // one pixel created a second, stale column of vote counts after search.
+        state.widget.classList.remove('zd-article-votes');portal.append(state.widget);
+      } else if(state.widget.parentElement!==portal)portal.append(state.widget);
+      floating.push({state});
+    }
+    if(!floating.length || !portal)return;
+    // Phase 2: pure layout reads for layer, search root, and all cards.
+    const css=getComputedStyle(document.documentElement),gap=parseFloat(css.getPropertyValue('--zd-rail-gap'))||10;
+    const layerRect=portal.getBoundingClientRect();
+    const onSearch=/^\/search(?:\/|$)/.test(location.pathname);
+    const searchRoot=onSearch?[...document.querySelectorAll('.Search-container,.SearchMain,.SearchMain-mainColumn,.SearchResults,.SearchResult-list')].find(node=>{
+      const rect=node.getBoundingClientRect();
+      return rect.width>0 && rect.right>0 && rect.left<innerWidth && (!node.checkVisibility || node.checkVisibility({checkVisibilityCSS:true,checkOpacity:true}));
+    }):null;
+    for(const entry of floating) {
+      const {state}=entry;
+      const hiddenByClass=!state.card.isConnected||!state.outer.isConnected||!!state.outer.closest('.zd-hidden,.zd-layout-hidden,.zd-paid-hidden,.zd-paid-filtered');
+      if(hiddenByClass){entry.shown=false;continue;}
       const currentPage=!onSearch || (searchRoot?searchRoot.contains(state.card):!state.card.closest('.Topstory,.Topstory-container,.Profile-main,.QuestionPage'));
+      if(!currentPage){entry.shown=false;continue;}
+      const rect=state.outer.getBoundingClientRect();
+      const cardRect=state.card===state.outer?rect:state.card.getBoundingClientRect();
+      const horizNode=railBoundary(state);
+      const horizontal=horizNode===state.outer?rect:horizNode===state.card?cardRect:horizNode.getBoundingClientRect();
       const visibleCSS=!state.card.checkVisibility || state.card.checkVisibility({checkVisibilityCSS:true,checkOpacity:true});
-      const shown=state.card.isConnected&&state.outer.isConnected&&currentPage&&visibleCSS&&rect.width>0&&rect.height>0&&cardRect.width>0&&cardRect.right>0&&cardRect.left<innerWidth&&horizontal.right>0&&horizontal.left<innerWidth&&!state.outer.closest('.zd-hidden,.zd-layout-hidden,.zd-paid-hidden,.zd-paid-filtered');
-      if(state.widget.hidden===shown)state.widget.hidden=!shown;
-      if(!shown)continue;
-      const box=state.widget.getBoundingClientRect();
-      // Both the card and this zero-size portal move in document flow. Their
-      // relative coordinates survive scrolling and a body fixed by a modal.
-      const coordinates={left:Math.max(1,horizontal.left-box.width-gap)-layerRect.left,top:rect.top+(rect.height-box.height)/2-layerRect.top};
-      for(const [name,value]of Object.entries(coordinates)) {
-        const next=`${Math.round(value*1000)/1000}px`;
-        if(state.widget.style.getPropertyValue(name)!==next)state.widget.style.setProperty(name,next);
-      }
+      entry.rect=rect;entry.horizontal=horizontal;
+      entry.shown=visibleCSS&&rect.width>0&&rect.height>0&&cardRect.width>0&&cardRect.right>0&&cardRect.left<innerWidth&&horizontal.right>0&&horizontal.left<innerWidth;
+    }
+    // Phase 3: batch visibility writes.
+    for(const entry of floating) {
+      if(entry.state.widget.hidden===entry.shown)entry.state.widget.hidden=!entry.shown;
+    }
+    // Phase 4: batch widget dimension reads (only for visible widgets).
+    for(const entry of floating) {
+      if(entry.shown)entry.box=entry.state.widget.getBoundingClientRect();
+    }
+    // Phase 5: batch style coordinate writes.
+    for(const entry of floating) {
+      if(!entry.shown || !entry.box)continue;
+      const {state,rect,horizontal,box}=entry;
+      const left=`${Math.round((Math.max(1,horizontal.left-box.width-gap)-layerRect.left)*1000)/1000}px`;
+      const top=`${Math.round((rect.top+(rect.height-box.height)/2-layerRect.top)*1000)/1000}px`;
+      if(state.widget.style.getPropertyValue('left')!==left)state.widget.style.setProperty('left',left);
+      if(state.widget.style.getPropertyValue('top')!==top)state.widget.style.setProperty('top',top);
     }
   }
   function scheduleVotes(){if(!voteFrame)voteFrame=requestAnimationFrame(positionVotes);}
+  globalThis.__ZD_CARDS_SYNC_VOTES__=scheduleVotes;
   const QUESTION_BATCH=10;
   function questionAnswers(root) {
     return [...root.querySelectorAll('.AnswerItem')].filter(node=>!node.parentElement?.closest('.AnswerItem') && !node.closest(COMMENTS));
@@ -1350,33 +1494,71 @@
     const remaining=Math.max(document.documentElement.scrollHeight,document.body.scrollHeight)-innerHeight-scrollY;
     if(fromScroll && remaining<=8)void fillQuestion(job,count+QUESTION_BATCH);
   }
+  const dirtyCards=new Set();
+  let needsFullScan=true;
+  const cardObserverOptions={subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['data-zop','data-za-extra-module','aria-label','aria-pressed','href','data-zd-video-poster','data-zd-video-caption','src','srcset','data-original','data-actualsrc','data-src','data-uncomfortable','data-thumbnail','alt','content']};
+  const IGNORED_CARD_NODES='.zd-card-measure-root,.zd-vote-widget,.zd-image-placeholder,.zd-image-run-end,.zd-zero-action-count,.zd-comment-owner-badge,#zd-back-to-top,#zd-image-preview';
   function refresh() {
     frame=0;
-    for(const [card,state]of states)if(!card.isConnected || !card.matches(CARD) || card.parentElement?.closest(CARD) || card.closest(COMMENTS+',.zd-card-measure-root')) {
-      releasePaidOuter(state);disposeReadingPolicy(state);state.widget?.remove();state.hoverCard?.remove();resize.unobserve(state.outer);visible.unobserve(card);states.delete(card);
-      if(card.isConnected) {
-        state.intro?.remove();state.summary?.remove();state.mediaSummary?.remove();state.fallback?.remove();
-        state.body?.classList.remove('zd-card-body','zd-native-body-hidden');
-        card.classList.remove('zd-reader-card','zd-expanded','zd-collapsed','zd-fixed-open');
-        delete card.dataset.zdLinePolicy;
+    cardObserver.disconnect();
+    try {
+      let membershipChanged=false;
+      for(const [card,state]of states)if(!card.isConnected || !card.matches(CARD) || card.parentElement?.closest(CARD) || card.closest(COMMENTS+',.zd-card-measure-root')) {
+        membershipChanged=true;
+        releasePaidOuter(state);disposeReadingPolicy(state);state.widget?.remove();state.hoverCard?.remove();resize.unobserve(state.outer);visible.unobserve(card);states.delete(card);
+        if(card.isConnected) {
+          state.intro?.remove();state.summary?.remove();state.mediaSummary?.remove();state.fallback?.remove();
+          state.body?.classList.remove('zd-card-body','zd-native-body-hidden');
+          card.classList.remove('zd-reader-card','zd-expanded','zd-collapsed','zd-fixed-open');
+          delete card.dataset.zdLinePolicy;
+        }
       }
+      const prevSize=states.size;
+      const prepared=[];
+      if(needsFullScan) {
+        needsFullScan=false;dirtyCards.clear();
+        for(const card of document.querySelectorAll(CARD)) {
+          const state=prepareSetup(card);
+          if(state)prepared.push(state);
+        }
+      } else {
+        const batch=[...dirtyCards];dirtyCards.clear();
+        for(const card of batch)if(card.isConnected) {
+          const state=prepareSetup(card);
+          if(state)prepared.push(state);
+        }
+      }
+      if(prepared.length)applyBatch(prepared);
+      if(states.size!==prevSize)membershipChanged=true;
+      if(membershipChanged) {
+        const liveWidgets=new Set([...states.values()].map(state=>state.widget).filter(Boolean));
+        for(const widget of document.querySelectorAll('.zd-vote-widget'))if(!liveWidgets.has(widget))widget.remove();
+        syncVoteFlows();
+      }
+      scheduleVotes();
+      if(/^\/question\/\d+(?:\/answer\/\d+)?\/?$/.test(location.pathname))questionLoading();
+      if([...states.values()].some(state=>state.full||state.nativeFull||state.contentUnavailable) || document.querySelector('.ProfileHeader-name'))globalThis.__ZD_INITIAL_PAINT__?.ready?.();
+    } finally {
+      cardObserver.observe(document.body,cardObserverOptions);
     }
-    for(const card of document.querySelectorAll(CARD))prepare(card);
-    const liveWidgets=new Set([...states.values()].map(state=>state.widget).filter(Boolean));
-    for(const widget of document.querySelectorAll('.zd-vote-widget'))if(!liveWidgets.has(widget))widget.remove();
-    syncVoteFlows();
-    scheduleVotes();
-    questionLoading();
-    if([...states.values()].some(state=>state.full||state.nativeFull||state.contentUnavailable) || document.querySelector('.ProfileHeader-name'))globalThis.__ZD_INITIAL_PAINT__?.ready?.();
   }
-  function schedule(){if(!frame)frame=requestAnimationFrame(refresh);}
+  function schedule(target){
+    if(target instanceof Element){
+      const card=target.matches(CARD)?target:target.closest(CARD);
+      if(card)dirtyCards.add(card); else needsFullScan=true;
+    } else needsFullScan=true;
+    if(!frame)frame=requestAnimationFrame(refresh);
+  }
   const measuredWidths=new WeakMap();
   const resize=new ResizeObserver(entries=>{
     scheduleVotes();
     for(const entry of entries) {
       const width=entry.contentRect.width,previous=measuredWidths.get(entry.target);
       measuredWidths.set(entry.target,width);
-      if(previous!==undefined && Math.abs(previous-width)>.5)schedule();
+      if(previous!==undefined && Math.abs(previous-width)>.5) {
+        const card=entry.target.matches(CARD)?entry.target:entry.target.querySelector(CARD);
+        if(card)schedule(card); else schedule();
+      }
     }
   });
   const voteFlows=new Set();
@@ -1385,36 +1567,66 @@
     const next=new Set([document.body]);
     for(const state of states.values()) {
       if(!state.card.isConnected)continue;
-      if(state.widget?.isConnected)next.add(state.widget);
       // Observe the natural page flow as well as individual card sizes. A
       // profile header or another preceding block can move unchanged cards.
       const flow=state.outer.closest('main,.App-main,.Topstory-mainColumn,.Question-mainColumn,.Question-main,.Search-container,.SearchMain,.SearchMain-mainColumn,.SearchResults,.SearchResult-list,.Profile-mainColumn,.Profile-main,.Post-content') || state.outer.parentElement;
-      for(let node=flow;node;node=node.parentElement){next.add(node);if(node===document.body)break;}
+      if(flow)next.add(flow);
     }
     for(const node of voteFlows)if(!next.has(node)){voteFlowResize.unobserve(node);voteFlows.delete(node);}
     for(const node of next)if(!voteFlows.has(node)){voteFlowResize.observe(node);voteFlows.add(node);}
   }
   const visible=new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting){const state=states.get(entry.target);if(state)loadFull(state);}}, {rootMargin:'500px'});
-  new MutationObserver(records=>{
-    if(records.some(record=>{
+  const cardObserver=new MutationObserver(records=>{
+    const markOwner=node=>{
+      const card=node?.matches?.(CARD)?node:node?.closest?.(CARD);
+      if(card){schedule(card);return;}
+      const outer=node?.closest?.('.TopstoryItem,.SearchResult-Card,.List-item,.AnswerCard');
+      if(outer){const inner=outer.querySelector(CARD);if(inner){schedule(inner);return;}}
+      schedule();
+    };
+    for(const record of records) {
       const target=record.target instanceof Element?record.target:record.target.parentElement;
-      if(target?.closest('.zd-title-media-line'))return false;
-      if(['data-uncomfortable','data-thumbnail'].includes(record.attributeName) && target?.matches('img') &&
-        (record.attributeName==='data-uncomfortable' || imageWarning(target)) &&
-        (target.closest(CARD+',.RichContent-cover,.TitleImage,.Post-TitleImage,.zd-title-native-source') || anonymousTitleOwner(target)))return true;
-      if(record.attributeName==='content' && target?.matches('meta[itemprop="image"]') && target.parentElement?.matches('.Post-Main'))return true;
-      if(record.attributeName==='href' && target?.matches('.ContentItem-title a[href]') && target.closest('.ArticleItem'))return true;
-      if(['src','srcset','data-original','data-actualsrc','data-src','alt'].includes(record.attributeName) && target?.closest('.RichContent-cover,.TitleImage,.Post-TitleImage,.zd-title-native-source'))return true;
-      if(['src','srcset','data-original','data-actualsrc','data-src'].includes(record.attributeName) && anonymousTitleOwner(target))return true;
-      if(target?.matches('.zd-video-placeholder') && !target.closest('.zd-card-summary,.zd-card-measure-root') && ['href','data-zd-video-poster','data-zd-video-caption'].includes(record.attributeName))return true;
-      // Comment trees can mount hundreds of rows, then normalize their native
-      // metadata. None of those mutations changes an answer's summary/author
-      // or vote rail; observing them refreshed every answer on the page.
-      if(target?.closest('.zd-card-measure-root'))return false;
-      if(record.type==='childList' && [...record.addedNodes,...record.removedNodes].length && [...record.addedNodes,...record.removedNodes].every(node=>node instanceof Element && node.matches('.zd-card-measure-root')))return false;
-      return !target?.closest(`${COMMENTS},.Modal,.Modal-content,[role="dialog"],.zd-vote-widget,.zd-card-summary,.zd-card-media-summary,#zd-image-preview`) && (record.type==='childList'||record.type==='characterData'||['data-zop','data-za-extra-module','aria-label','aria-pressed'].includes(record.attributeName));
-    }))schedule();
-  }).observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['data-zop','data-za-extra-module','aria-label','aria-pressed','href','data-zd-video-poster','data-zd-video-caption','src','srcset','data-original','data-actualsrc','data-src','data-uncomfortable','data-thumbnail','alt','content']});
+      if(!target || target.closest('.zd-title-media-line,.zd-card-measure-root'))continue;
+      if(target.closest(`${COMMENTS},.Modal,.Modal-content,[role="dialog"],.Tooltip-content,.Popover-content,.zd-vote-widget,.zd-card-summary,.zd-card-media-summary,#zd-image-preview`))continue;
+      if(record.type==='attributes') {
+        const attr=record.attributeName;
+        if(['data-uncomfortable','data-thumbnail'].includes(attr) && target.matches('img') &&
+          (attr==='data-uncomfortable' || imageWarning(target)) &&
+          (target.closest(CARD+',.RichContent-cover,.TitleImage,.Post-TitleImage,.zd-title-native-source') || anonymousTitleOwner(target))){markOwner(target);continue;}
+        if(attr==='content' && target.matches('meta[itemprop="image"]') && target.parentElement?.matches('.Post-Main')){schedule(target.parentElement);continue;}
+        if(attr==='href' && target.matches('.ContentItem-title a[href]') && target.closest('.ArticleItem')){markOwner(target);continue;}
+        if(['src','srcset','data-original','data-actualsrc','data-src','alt'].includes(attr) && target.closest('.RichContent-cover,.TitleImage,.Post-TitleImage,.zd-title-native-source')){markOwner(target);continue;}
+        if(['src','srcset','data-original','data-actualsrc','data-src'].includes(attr) && anonymousTitleOwner(target)){markOwner(target);continue;}
+        if(target.matches('.zd-video-placeholder') && !target.closest('.zd-card-summary,.zd-card-measure-root') && ['href','data-zd-video-poster','data-zd-video-caption'].includes(attr)){markOwner(target);continue;}
+        if(['data-zop','data-za-extra-module','aria-label','aria-pressed'].includes(attr) && target.closest(CARD+',.TopstoryItem,.SearchResult-Card,.List-item,.AnswerCard')){markOwner(target);continue;}
+        continue;
+      }
+      if(record.type==='characterData') {
+        if(target.closest(CARD))markOwner(target);
+        continue;
+      }
+      // childList: only schedule affected cards or newly inserted card subtrees.
+      const enclosing=target.closest(CARD);
+      if(enclosing) {
+        const changed=[...record.addedNodes,...record.removedNodes];
+        if(changed.length && changed.every(n=>n instanceof Element && n.matches(IGNORED_CARD_NODES)))continue;
+        schedule(enclosing);
+        continue;
+      }
+      for(const node of record.addedNodes) {
+        if(!(node instanceof Element) || node.matches(IGNORED_CARD_NODES))continue;
+        if(node.matches(CARD)){schedule(node);continue;}
+        const cards=node.querySelectorAll(CARD);
+        if(cards.length){for(const c of cards)schedule(c);continue;}
+        if(node.matches('.ProfileHeader-name,.QuestionHeader') || node.querySelector('.ProfileHeader-name,.QuestionHeader'))schedule();
+      }
+      for(const node of record.removedNodes) {
+        if(!(node instanceof Element) || node.matches(IGNORED_CARD_NODES))continue;
+        if(node.matches(CARD) || node.querySelector(CARD)){schedule();break;}
+      }
+    }
+  });
+  cardObserver.observe(document.body,cardObserverOptions);
   function toggle(state) {
     if(state.fixedShort||state.fixedOpenDetail)return;
     const oldTop=state.outer.getBoundingClientRect().top;

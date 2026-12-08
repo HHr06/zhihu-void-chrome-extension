@@ -23,8 +23,8 @@
     '.RichText-EduCardContainer', '.ZhiGoodsCard', '.VideoAnswerPlayerAd',
     '[data-za-detail-view-path-module="Ad"]', '[data-za-detail-view-path-module="Advert"]'
   ].join(',');
-  const PAID_MARKERS = '.KfeCollection-PurchaseBtn, .KfeCollection-PurchaseButton, .KfeCollection-PaidAnswerFooter';
-  const PAID_LABELS = '.KfeCollection-OrdinaryLabel-content, .KfeCollection-PcCollegeCard-type, .KfeCollection-AnswerTopCard-Container, .KfeCollection-AnswerTopCard-newContainer';
+  const PAID_MARKERS = '.KfeCollection-PurchaseBtn, .KfeCollection-PurchaseButton, .KfeCollection-PaidAnswerFooter, .KfeCollection-AnswerTopCard, .KfeCollection-AnswerTopCard-Container, .KfeCollection-AnswerTopCard-newContainer, .KfeCollection-VipCard, .KfeCollection-Paywall, .KfeCollection-PaywallCard, [class*="PaidAnswer"], [class*="Paywall"], [class*="KnowledgeVip"], [class*="SaltColumn"], [data-za-detail-view-path-module*="Paid"], [data-za-detail-view-path-module*="Paywall"]';
+  const PAID_LABELS = '.KfeCollection-OrdinaryLabel-content, .KfeCollection-PcCollegeCard-type, .KfeCollection-AnswerTopCard-Container, .KfeCollection-AnswerTopCard-newContainer, [class*="VipLabel"], [class*="PaidLabel"], [class*="SaltLabel"], [class*="ColumnLabel"]';
   const ITEM = '.AnswerItem, .ArticleItem, .AnswerCard, .Post-Main, .TopstoryItem, .SearchResult-Card, .List-item';
   const PAID_COMMENT_ITEM = '.CommentItem,.CommentV2,.zd-comment-item,[data-comment-id],[data-za-detail-view-path-module="CommentItem"]';
   const PAID_COMMENT_BODY = '.CommentContent,.CommentItem-content,.CommentV2-content,.zd-comment-body';
@@ -984,12 +984,14 @@
     for(const anchor of find(root,'a[href]')) {
       if(!anchor.closest(CONTENT) || anchor.closest(`${EDITOR},${AUTH},${VIDEO},${GIF}`) || anchor.closest('figure,figcaption') || anchor.querySelector('video,iframe') || !anchor.textContent.trim() || anchor.textContent.trim().length>320)continue;
       const explicit=anchor.matches('[data-draft-type="link-card"],[data-draft-type="linkCard"],[data-link-card],[data-card-type="link"],[class*="LinkCard"],[class*="link-card"]');
-      if(!explicit && (anchor.querySelector(MATH) || [...anchor.querySelectorAll('img')].some(image=>isFormula(image)||isEmoji(image))))continue;
-      const style=getComputedStyle(anchor);
+      if(explicit){candidates.add(anchor);continue;}
       const graphic=!!anchor.querySelector('img,[style*="background-image"]');
+      if(!graphic)continue;
+      if(anchor.querySelector(MATH) || [...anchor.querySelectorAll('img')].some(image=>isFormula(image)||isEmoji(image)))continue;
+      const style=getComputedStyle(anchor);
       const cardDisplay=/^(?:block|flex|inline-flex|grid|inline-grid)$/.test(style.display);
       const painted=parseFloat(style.borderRadius)>0 || parseFloat(style.borderTopWidth)>0 || !['rgba(0, 0, 0, 0)','transparent'].includes(style.backgroundColor);
-      if(explicit || (graphic && cardDisplay && painted))candidates.add(anchor);
+      if(cardDisplay && painted)candidates.add(anchor);
     }
     for(const embed of candidates) {
       if(!embed.closest(CONTENT) || embed.closest(`${EDITOR},${AUTH},${VIDEO}`) || embed.querySelector(VIDEO))continue;
@@ -1048,26 +1050,44 @@
     for (const node of find(root, '.SearchBar-hotSearch, .SearchBar-trending, .SearchBar-hotList, .SearchBar-askButton, .SearchBar-searchRecommend, .AutoComplete-group--hot')) hide(node);
   }
 
+  const PAID_FAST_HINT = /会员|付费|盐选|知识专栏|版权为知乎|解锁|试读|畅阅/;
+  const PAID_SYSTEM_COPY = /(?:开通(?:知识|盐选|超级|知乎)?会员[，,、\s]*(?:畅阅|解锁|阅读|查看)(?:完整|全部)内容|成为(?:知识|盐选|知乎)会员后[，,]?\s*你将解锁|©\s*本内容版权为知乎及版权方所有[，,]?\s*(?:正在受版权保护中|侵权必究)|(?:知识|盐选)专栏名\s*[:：]\s*《|完整内容仅限(?:知乎|知识|盐选)?会员|(?:购买|付费|开通(?:知识|盐选|知乎)?会员)(?:后|即可)?(?:解锁|畅阅|阅读)(?:完整|全部)?(?:内容|全文)|(?:免费)?试读(?:已)?结束)/;
+  const PAID_CTA_EXACT = /^(?:(?:立即|去)?开通(?:知识|盐选|超级|知乎)?会员(?:\s*[>›»]|$)|(?:最低\s*[\d.]+\s*元\/[天月年]\s*)?开通(?:知识|盐选|超级|知乎)?会员[，,、\s]*(?:畅阅|解锁|阅读|查看)(?:完整|全部)内容(?:\s*[>›»]|$)|解锁(?:剩余|完整|全部)(?:内容|全文)(?:\s*[>›»]|$)|成为(?:知识|盐选|知乎)会员后[，,]?\s*你将解锁|©\s*本内容版权为知乎及版权方所有[，,]?\s*(?:正在受版权保护中|侵权必究)|(?:知识|盐选)专栏名\s*[:：]\s*《)/;
+  const PAID_LABEL_EXACT = /^(?:(?:选自\s*)?(?:盐选|知识)专栏|盐选会员|知识会员|会员专享|付费阅读|购买后阅读|盐选故事|盐选科普)$/;
+  const PAID_EXTRA_MODULE = /"(?:is_paid|isPaid|has_paywall|hasPaywall|is_vip|isVip|is_salt|content_need_truncated|contentNeedTruncated|need_pay|needPay)"\s*:\s*true|"(?:answer_type|answerType)"\s*:\s*"(?:paid|vip|member|salt)"/i;
+  const PAID_HREF_HINT = /\/(?:xen\/market\/vip|vip\/|market\/paid_column|market\/pub\/|market\/remix|salt-vip|knowledge-vip)|(?:vip_purchase|paywall)/i;
+  const isPaidEntity = item => {
+    if (!item || typeof item !== 'object') return false;
+    if (globalThis.__ZD_DATA__?.paid?.(item)) return true;
+    if (item.paid_info || item.paidInfo || item.vip_info || item.vipInfo || item.km_paid_info || item.paywall) return true;
+    if (item.is_paid === true || item.isPaid === true || item.is_vip === true || item.isVip === true || item.need_pay === true || item.needPay === true || item.has_paid_content === true || item.is_paid_content === true || item.content_need_truncated === true || item.contentNeedTruncated === true) return true;
+    if (/^(?:paid|vip|member|salt)$/i.test(String(item.answer_type || item.answerType || ''))) return true;
+    if (/^(?:paid|vip|salt|knowledge)$/i.test(String(item.label_info?.type || item.labelInfo?.type || ''))) return true;
+    if ((typeof item.paid_type === 'number' && item.paid_type > 0) || (typeof item.paid_type === 'string' && item.paid_type !== '' && item.paid_type !== '0' && item.paid_type !== 'free')) return true;
+    const html = item.content || item.content_html || '';
+    return typeof html === 'string' && html.length > 0 && PAID_SYSTEM_COPY.test(html);
+  };
+  let initialDataScript = null;
   function readPaidMetadata() {
     // Use only the page's already-delivered public content metadata, never APIs
     // or account storage. No network interception or changes to page scripts.
-    const script = document.querySelector('#js-initialData');
+    if (!initialDataScript?.isConnected) initialDataScript = document.getElementById('js-initialData');
+    const script = initialDataScript;
     if (!script || script.dataset.zdRead) return;
     try {
       const data = JSON.parse(script.textContent);
       const entities = data.initialState?.entities || data.entities || {};
-      for (const [collection, kind] of [['answers', 'answer'], ['articles', 'article']]) {
+      for (const [collection, kind] of [['answers', 'answer'], ['articles', 'article'], ['zvideos', 'zvideo']]) {
         for (const [id, item] of Object.entries(entities[collection] || {})) {
-          if (item && (item.answerType === 'paid' || item.answer_type === 'paid' || item.isPaid === true || item.is_paid === true || item.paid_info || item.paidInfo)) paidIDs.add(`${kind}:${id}`);
+          if (isPaidEntity(item)) paidIDs.add(`${kind}:${id}`);
         }
       }
-      const topstory = data.initialState?.topstory || {};
-      const stack = [topstory];
+      const roots = [data.initialState?.topstory, data.initialState?.search, data.initialState?.question].filter(Boolean);
+      const stack = [...roots];
       while (stack.length) {
         const value = stack.pop();
         if (!value || typeof value !== 'object') continue;
-        if (value.id && ['answer', 'article'].includes(value.type) &&
-          (value.paid_info || value.paidInfo || value.answer_type === 'paid' || value.answerType === 'paid')) paidIDs.add(`${value.type}:${value.id}`);
+        if (value.id && ['answer', 'article', 'zvideo'].includes(value.type) && isPaidEntity(value)) paidIDs.add(`${value.type}:${value.id}`);
         for (const child of Object.values(value)) if (child && typeof child === 'object') stack.push(child);
       }
       script.dataset.zdRead = 'true';
@@ -1075,62 +1095,137 @@
   }
 
   function hidePaidItem(marker, metadata = false) {
-    if (marker.closest(EDITOR + ',' + AUTH + ',' + PAID_IDENTITY)) return;
+    if (marker.closest(EDITOR + ',' + AUTH + ',' + PAID_IDENTITY)) return false;
     // A paywall inside a comment is evidence about that floor only. Linked
     // article IDs and author membership badges are not paid-comment evidence.
     if (marker.closest(PAID_COMMENT_SCOPE)) {
-      if (metadata) return;
+      if (metadata) return false;
       const comment = marker.closest(PAID_COMMENT_ITEM) || marker.closest(PAID_COMMENT_BODY);
-      if (comment) { comment.classList.add('zd-paid-hidden'); comment.dataset.zdPaid = 'true'; }
-      return;
+      if (comment) { comment.classList.add('zd-paid-hidden'); comment.dataset.zdPaid = 'true'; return true; }
+      return false;
     }
-    if (marker.closest(PAID_OVERLAY + ',' + EMBED + ',blockquote,pre,code') || metadata && marker.closest(PAID_READING)) return;
+    if (marker.closest(PAID_OVERLAY + ',' + EMBED + ',blockquote,pre,code') || metadata && marker.closest(PAID_READING)) return false;
     const item = marker.closest(ITEM);
-    if (!item) return;
+    if (!item) return false;
     let row = item.closest('.TopstoryItem, .SearchResult-Card, .List-item, .AnswerCard') || item;
     // Search discussion groups can share a painted wrapper. Do not let one
     // paid answer hide unrelated answers sharing that surface.
     const peers = [...row.querySelectorAll(PAID_PRIMARY)].filter(node => !node.closest(PAID_COMMENT_SCOPE + ',' + PAID_READING + ',' + PAID_OVERLAY + ',' + EMBED + ',blockquote,pre,code'));
-    if (metadata && !item.matches(PAID_PRIMARY) && peers.length > 1) return;
+    if (metadata && !item.matches(PAID_PRIMARY) && peers.length > 1) return false;
     if (peers.some(peer => peer !== item && !item.contains(peer))) row = item;
+    const changed = !row.classList.contains('zd-paid-hidden');
     row.classList.add('zd-paid-hidden');
     row.dataset.zdPaid = 'true';
+    return changed;
+  }
+
+  function hidePaidOverlays(root) {
+    const raw = root.textContent || '';
+    if (!raw || !/成为(?:知识|盐选|知乎)会员|开通(?:知识|盐选|知乎)?会员|最低\s*[\d.]+\s*元\s*\/\s*天/.test(raw)) return;
+    const protectedContent = '.AnswerItem,.ArticleItem,.AnswerCard,.Post-Main,.TopstoryItem,.SearchResult-Card,.List-item,.QuestionHeader,.AppHeader,.ColumnPageHeader';
+    for (const node of find(root, 'div, section, aside, [role="dialog"], [role="tooltip"], .Popover-content, .Modal-content').reverse()) {
+      if (node.classList.contains('zd-paid-hidden') || node.closest('.zd-paid-hidden') || node.querySelector('.zd-paid-hidden')) continue;
+      if (node.closest(ITEM + ',' + PAID_COMMENT_SCOPE + ',' + EDITOR + ',' + AUTH) || node.matches('body,html,main,.App-main,' + protectedContent) || node.querySelector(protectedContent)) continue;
+      const txt = node.textContent || '';
+      if (txt.length > 600 || !/成为(?:知识|盐选|知乎)会员|开通(?:知识|盐选|知乎)?会员|最低\s*[\d.]+\s*元\s*\/\s*天/.test(txt)) continue;
+      const isUpsell = /成为(?:知识|盐选|知乎)会员后[，,]?\s*你将解锁/.test(txt)
+        || (/(?:开通(?:知识|盐选|知乎)?会员|最低\s*[\d.]+\s*元\s*\/\s*天)/.test(txt) && /(?:原价|惊喜价|限时|特惠|元\s*\/\s*月|元\s*\/\s*天|知识专栏|盐选专栏|电子书|学术论文|畅阅完整内容|解锁完整内容|畅读全文)/.test(txt));
+      if (!isUpsell) continue;
+      let shell = node;
+      const selfPos = getComputedStyle(node).position;
+      if (!/^(?:fixed|absolute|sticky)$/.test(selfPos) && !node.matches('.Popover-content,.Modal,.Modal-content,[role="dialog"],[role="tooltip"]')) {
+        for (let parent = node.parentElement, depth = 0; parent && depth < 6 && !parent.matches('body,html,main,.App-main'); parent = parent.parentElement, depth++) {
+          if (parent.matches(protectedContent) || parent.querySelector(protectedContent)) break;
+          if (parent.children.length > 1 && parent.querySelector('.Popover-content,.Tooltip-content,.Modal-content,[role="dialog"],[role="tooltip"]')) break;
+          if (parent.parentElement === document.body && parent.children.length > 1) break;
+          const pos = getComputedStyle(parent).position;
+          shell = parent;
+          if (/^(?:fixed|absolute|sticky)$/.test(pos) || parent.matches('.Popover-content,.Modal,.Modal-content,[role="dialog"],[role="tooltip"]')) break;
+        }
+      }
+      shell.classList.add('zd-paid-hidden');
+      shell.dataset.zdPaid = 'true';
+    }
   }
 
   function hidePaidContent(root) {
+    let anyChanged = false;
     for (const row of find(root, '.zd-paid-hidden')) {
       row.classList.remove('zd-paid-hidden');
       delete row.dataset.zdPaid;
+      anyChanged = true;
     }
-    for (const marker of find(root, PAID_MARKERS)) hidePaidItem(marker);
+    for (const marker of find(root, PAID_MARKERS)) if (hidePaidItem(marker)) anyChanged = true;
     for (const label of find(root, PAID_LABELS)) {
       const text = label.textContent.replace(/\s+/g, ' ').trim();
-      if (/^(?:选自\s*)?盐选专栏$/.test(text) || /^(?:盐选会员|会员专享|付费阅读|购买后阅读)$/.test(text)) hidePaidItem(label);
+      if (PAID_LABEL_EXACT.test(text) && hidePaidItem(label)) anyChanged = true;
     }
-    // Entity IDs catch initial answer cards whose membership badge is omitted.
-    if (!paidIDs.size) return;
-    for (const item of find(root, `${ITEM}, [data-zop]`)) {
+    const items = find(root, `${ITEM}, [data-zop]`);
+    for (const item of items) {
       if (item.closest(PAID_COMMENT_SCOPE + ',' + PAID_OVERLAY + ',' + PAID_IDENTITY + ',' + PAID_READING + ',' + EMBED + ',blockquote,pre,code,' + EDITOR + ',' + AUTH)) continue;
-      const raw = item.getAttribute('data-zop');
-      if (raw) {
-        try {
-          const data = JSON.parse(raw);
-          const kind = String(data.type || '').toLowerCase();
-          const id = typeof data.itemId === 'number' && !Number.isSafeInteger(data.itemId)
-            ? raw.match(/"itemId"\s*:\s*(\d+)/)?.[1] : data.itemId;
-          if (paidIDs.has(`${kind}:${id}`)) hidePaidItem(item, true);
-        } catch { /* Unrelated tracking attributes are not content IDs. */ }
+      if (item.classList.contains('zd-paid-hidden') || item.closest('.zd-paid-hidden')) continue;
+      const extra = item.getAttribute('data-za-extra-module');
+      if (extra && PAID_EXTRA_MODULE.test(extra)) {
+        if (hidePaidItem(item, true)) anyChanged = true;
+        continue;
       }
-      for (const link of item.querySelectorAll('.ContentItem-title a, .SearchItem-title')) {
-        if (link.closest(ITEM) !== item || link.closest(PAID_COMMENT_SCOPE + ',' + PAID_OVERLAY + ',' + PAID_READING + ',' + EMBED + ',blockquote,pre,code')) continue;
-        const url = new URL(link.href, location.href);
-        const answer = url.pathname.match(/\/answer\/(\d+)/);
-        const article = url.hostname === 'zhuanlan.zhihu.com' && url.pathname.match(/^\/p\/(\d+)/);
-        if ((answer && paidIDs.has(`answer:${answer[1]}`)) || (article && paidIDs.has(`article:${article[1]}`))) hidePaidItem(item, true);
+      if (paidIDs.size) {
+        const raw = item.getAttribute('data-zop');
+        if (raw) {
+          try {
+            const data = JSON.parse(raw);
+            const kind = String(data.type || '').toLowerCase();
+            const id = typeof data.itemId === 'number' && !Number.isSafeInteger(data.itemId)
+              ? raw.match(/"itemId"\s*:\s*(\d+)/)?.[1] : data.itemId;
+            if (paidIDs.has(`${kind}:${id}`)) { if (hidePaidItem(item, true)) anyChanged = true; continue; }
+          } catch { /* Unrelated tracking attributes are not content IDs. */ }
+        }
+        let matchedById = false;
+        for (const link of item.querySelectorAll('.ContentItem-title a, .SearchItem-title')) {
+          if (link.closest(ITEM) !== item || link.closest(PAID_COMMENT_SCOPE + ',' + PAID_OVERLAY + ',' + PAID_READING + ',' + EMBED + ',blockquote,pre,code')) continue;
+          const url = new URL(link.href, location.href);
+          const answer = url.pathname.match(/\/answer\/(\d+)/);
+          const article = url.hostname === 'zhuanlan.zhihu.com' && url.pathname.match(/^\/p\/(\d+)/);
+          if ((answer && paidIDs.has(`answer:${answer[1]}`)) || (article && paidIDs.has(`article:${article[1]}`))) {
+            if (hidePaidItem(item, true)) anyChanged = true;
+            matchedById = true;
+            break;
+          }
+        }
+        if (matchedById) continue;
+        const article = location.hostname === 'zhuanlan.zhihu.com' && location.pathname.match(/^\/p\/(\d+)/);
+        if (item.matches('.Post-Main') && article && paidIDs.has(`article:${article[1]}`)) {
+          if (hidePaidItem(item, true)) anyChanged = true;
+          continue;
+        }
       }
-      const article = location.hostname === 'zhuanlan.zhihu.com' && location.pathname.match(/^\/p\/(\d+)/);
-      if (item.matches('.Post-Main') && article && paidIDs.has(`article:${article[1]}`)) hidePaidItem(item, true);
+      // Fast pre-check skips 99%+ of free cards without any inner DOM queries.
+      const cardText = item.textContent || '';
+      if (!PAID_FAST_HINT.test(cardText)) continue;
+      let paidDetected = false;
+      for (const el of item.querySelectorAll('a, button, [role="button"], span, div, p')) {
+        if (el.closest(PAID_COMMENT_SCOPE + ',' + PAID_IDENTITY + ',' + EMBED + ',blockquote,pre,code,.ContentItem-title,.Post-Title,.QuestionHeader-title')) continue;
+        if (el.matches('a[href]') && PAID_HREF_HINT.test(el.getAttribute('href') || '')) {
+          const t = el.textContent.replace(/\s+/g, ' ').trim();
+          if (t.length <= 120 && /开通|会员|畅阅|解锁|购买|专栏/.test(t)) {
+            if (hidePaidItem(el)) anyChanged = true;
+            paidDetected = true;
+            break;
+          }
+        }
+        if (el.children.length > 4) continue;
+        const t = el.textContent.replace(/[\u200b-\u200d\ufeff]/g, '').replace(/\s+/g, ' ').trim();
+        if (!t || t.length > 160) continue;
+        if (PAID_CTA_EXACT.test(t) || PAID_SYSTEM_COPY.test(t) || (!el.closest(PAID_READING) && PAID_LABEL_EXACT.test(t))) {
+          if (hidePaidItem(el)) anyChanged = true;
+          paidDetected = true;
+          break;
+        }
+      }
+      if (paidDetected) continue;
     }
+    hidePaidOverlays(root);
+    if (anyChanged) globalThis.__ZD_CARDS_SYNC_VOTES__?.();
   }
 
   function ensurePreview() {
@@ -1343,56 +1438,78 @@
   }
 
   const pending = new Set();
+  let chromeDirty = true;
+  const observerOptions = {
+    subtree: true, childList: true, characterData: true,
+    attributes: true, attributeOldValue: true,
+    attributeFilter: ['src', 'srcset', 'data-src', 'data-original', 'data-actualsrc', 'data-actualurl', 'data-gif', 'data-gif-url', 'data-caption','data-uncomfortable','data-zd-image-warning', 'alt', 'eeimg', 'data-tex', 'data-formula', 'data-zop', 'data-za-extra-module','poster','data-poster','data-thumbnail','href','data-za-not-track-link','class']
+  };
+  const OWNED_NODES = '.zd-image-placeholder,.zd-image-run-end,.zd-comment-owner-badge,#zd-image-preview,.zd-card-measure-root,.zd-vote-widget,.zd-zero-action-count,#zd-back-to-top';
   function flush() {
     raf = 0;
-    if (location.href !== lastURL) { lastURL = location.href; closePreview(); }
-    simplifyHeader();
-    widenArticle();
-    readPaidMetadata();
-    if (needsImageCleanup) {
-      needsImageCleanup = false;
-      for (const state of [...imageStates]) {
-        if (!state.img.isConnected || !state.source.contains(state.img)) resetImage(state.img, state);
-        else if (!state.kind && state.source !== state.img && (state.source.querySelectorAll('img').length !== 1 || state.source.textContent.trim())) {
-          resetImage(state.img, state);
-          prepareImage(state.img);
+    observer.disconnect();
+    try {
+      if (location.href !== lastURL) { lastURL = location.href; closePreview(); chromeDirty = true; }
+      if (chromeDirty) {
+        chromeDirty = false;
+        simplifyHeader();
+        widenArticle();
+      }
+      readPaidMetadata();
+      if (needsImageCleanup) {
+        needsImageCleanup = false;
+        for (const state of [...imageStates]) {
+          if (!state.img.isConnected || !state.source.contains(state.img)) resetImage(state.img, state);
+          else if (!state.kind && state.source !== state.img && (state.source.querySelectorAll('img').length !== 1 || state.source.textContent.trim())) {
+            resetImage(state.img, state);
+            prepareImage(state.img);
+          }
         }
       }
+      const changed = new Set(pending);
+      pending.clear();
+      const roots = [...changed].filter(node => {
+        for (let parent=node.parentElement;parent;parent=parent.parentElement) if(changed.has(parent))return false;
+        return true;
+      });
+      const paidRoots = new Set();
+      let imagesTouched = false;
+      for (const root of roots) {
+        if (!root.isConnected) continue;
+        const warningOriginals=prepareWarningMasks(root);
+        for(const image of warningOriginals)if(!root.contains(image)){prepareImage(image);imagesTouched=true;}
+        commentOwnerBadges(root);
+        prepareDisplayMath(root);
+        cleanPromos(root);
+        neutralizeAIWords(root);
+        // A restored page can retain our old labels without their WeakMap state.
+        // Rebuild only owned labels so each native image gets one live preview.
+        for(const old of find(root,'.zd-image-placeholder'))if(!placeholders.has(old))old.remove();
+        for(const old of find(root,'.zd-media-line'))if(!mediaLines.has(old) && !old.textContent.trim() && !old.querySelector('img,math,video,iframe,button,input'))old.remove();
+        prepareLegacyVideos(root);
+        prepareEmbeds(root);
+        const paidRoot = root.closest('.TopstoryItem, .SearchResult-Card, .List-item, .AnswerCard') || root.closest(ITEM) || root;
+        if (!root.closest(PAID_COMMENT_SCOPE) || root.matches(PAID_MARKERS) || root.querySelector(PAID_MARKERS)) paidRoots.add(paidRoot);
+        for(const media of find(root, VIDEO)) prepareVideo(media);
+        for(const video of find(root,'video,iframe')) if(video.closest(IMAGE_SCOPE)&&!video.closest(VIDEO))prepareVideo(video.closest('.video-box') || video);
+        for(const gif of find(root,GIF))prepareGif(gif);
+        for (const img of find(root, 'img')) { prepareImage(img); imagesTouched = true; }
+      }
+      const outerPaid = [...paidRoots].filter(node => {
+        for (let p = node.parentElement; p; p = p.parentElement) if (paidRoots.has(p)) return false;
+        return true;
+      });
+      for (const paidRoot of outerPaid) if (paidRoot.isConnected) hidePaidContent(paidRoot);
+      if (imagesTouched) normalizeImageLayout();
+      if (dirtyDisplayMath.size) refreshDisplayMath();
+      if (active && (!active.img.isConnected || !active.placeholder.isConnected)) closePreview();
+    } finally {
+      observer.observe(document.body, observerOptions);
     }
-    const changed = new Set(pending);
-    pending.clear();
-    const roots = [...changed].filter(node => {
-      for (let parent=node.parentElement;parent;parent=parent.parentElement) if(changed.has(parent))return false;
-      return true;
-    });
-    for (const root of roots) {
-      if (!root.isConnected) continue;
-      const warningOriginals=prepareWarningMasks(root);
-      for(const image of warningOriginals)if(!root.contains(image))prepareImage(image);
-      commentOwnerBadges(root);
-      prepareDisplayMath(root);
-      cleanPromos(root);
-      neutralizeAIWords(root);
-      // A restored page can retain our old labels without their WeakMap state.
-      // Rebuild only owned labels so each native image gets one live preview.
-      for(const old of find(root,'.zd-image-placeholder'))if(!placeholders.has(old))old.remove();
-      for(const old of find(root,'.zd-media-line'))if(!mediaLines.has(old) && !old.textContent.trim() && !old.querySelector('img,math,video,iframe,button,input'))old.remove();
-      prepareLegacyVideos(root);
-      prepareEmbeds(root);
-      // Reevaluate an entire reused row when a nested paid marker changes.
-      const paidRoot = root.closest('.TopstoryItem, .SearchResult-Card, .List-item, .AnswerCard') || root.closest(ITEM) || root;
-      hidePaidContent(paidRoot);
-      for(const media of find(root, VIDEO)) prepareVideo(media);
-      for(const video of find(root,'video,iframe')) if(video.closest(IMAGE_SCOPE)&&!video.closest(VIDEO))prepareVideo(video.closest('.video-box') || video);
-      for(const gif of find(root,GIF))prepareGif(gif);
-      for (const img of find(root, 'img')) prepareImage(img);
-    }
-    normalizeImageLayout();
-    refreshDisplayMath();
-    if (active && (!active.img.isConnected || !active.placeholder.isConnected)) closePreview();
   }
   function queue(root) {
-    if (!(root instanceof Element) || root.closest('#zd-image-preview,.zd-card-measure-root')) return;
+    if (!(root instanceof Element) || root.closest('#zd-image-preview,.zd-card-measure-root,.zd-vote-widget')) return;
+    if (root === document.body || root.matches('.AppHeader,.ColumnPageHeader,.Post-content,.Post-Main') || root.closest('.AppHeader,.ColumnPageHeader')) chromeDirty = true;
     // Lazy media and standalone captions update as separate siblings. Revisit
     // their nearest reading block so their shared flow is reconciled together.
     const nativePlayer=root.closest('.ZVideoItem-video');
@@ -1403,41 +1520,49 @@
   }
   const observer = new MutationObserver(records => {
     for (const record of records) {
-      if (record.target.nodeType === Node.ELEMENT_NODE && record.target.closest('#zd-image-preview,.zd-card-measure-root,.zd-image-placeholder,.zd-comment-owner-badge')) continue;
+      if (record.target.nodeType === Node.ELEMENT_NODE && record.target.closest('#zd-image-preview,.zd-card-measure-root,.zd-image-placeholder,.zd-comment-owner-badge,.zd-vote-widget,.zd-card-summary,.zd-intro')) continue;
       if(record.type==='characterData') {
         const parent=record.target.parentElement;
         if(parent?.closest('.zd-comment-item') && !parent.closest('.zd-comment-owner-badge'))queue(parent);
         continue;
       }
       if (record.type === 'attributes') {
+        const target = record.target;
         if (record.attributeName === 'class') {
           const old=String(record.oldValue || '').split(/\s+/);
-          const newlyReadable=record.target.classList.contains('zd-comment-body') && !old.includes('zd-comment-body');
-          const newlyComment= ['zd-comment-item','zd-comment-head','zd-comment-author','zd-comment-relation','zd-comment-reply-to','zd-comment-meta'].some(name=>record.target.classList.contains(name) && !old.includes(name));
-          const aiClass=['RichContent-EntityWord','RichText-SearchWord','SearchWord','zd-badge-source','zd-ai-keyword-source'];
-          const aiNow=aiClass.some(name=>record.target.classList.contains(name));
-          const aiChanged=aiClass.some(name=>record.target.classList.contains(name)!==old.includes(name));
-          if(!newlyReadable && !newlyComment && !aiChanged && !aiNow)continue;
+          const newlyReadable=target.classList.contains('zd-comment-body') && !old.includes('zd-comment-body');
+          const newlyComment= ['zd-comment-item','zd-comment-head','zd-comment-author','zd-comment-relation','zd-comment-reply-to','zd-comment-meta'].some(name=>target.classList.contains(name) && !old.includes(name));
+          const aiClass=['RichContent-EntityWord','RichText-SearchWord','SearchWord','zd-badge-source'];
+          const aiChanged=aiClass.some(name=>target.classList.contains(name)!==old.includes(name));
+          if(!newlyReadable && !newlyComment && !aiChanged)continue;
+        } else if (['src','srcset','alt','data-src','data-original','data-actualsrc','data-actualurl'].includes(record.attributeName)) {
+          if (target.matches('img.Avatar, img[class*="Avatar"], img[class*="avatar"]') || target.closest('.AuthorInfo-avatar,.UserLink-avatar,.ProfileHeader-avatar,.CommentItem-avatar,.CommentV2-avatar')) continue;
         }
-        queue(record.target);
+        queue(target);
       }
       else {
         if (record.target instanceof Element && record.target.closest('.zd-image-source')) needsImageCleanup = true;
-        for (const node of record.addedNodes) if (node instanceof Element && !node.matches('.zd-image-placeholder, .zd-image-run-end, .zd-comment-owner-badge, #zd-image-preview')) queue(node);
-        if ([...record.addedNodes].some(node => node.nodeType === Node.TEXT_NODE)) queue(record.target);
-        if ([...record.removedNodes].some(node => !(node instanceof Element && node.matches('.zd-image-placeholder,.zd-image-run-end,.zd-comment-owner-badge,#zd-image-preview,.zd-card-measure-root')))) {
-          needsImageCleanup = true;
-          queue(record.target);
-          if (active && !active.img.isConnected) closePreview();
+        for (const node of record.addedNodes) {
+          if (node instanceof Element && !node.matches(OWNED_NODES)) queue(node);
+        }
+        if (record.addedNodes.length && [...record.addedNodes].some(node => node.nodeType === Node.TEXT_NODE) && record.target !== document.body) queue(record.target);
+        if (record.removedNodes.length) {
+          let relevantRemoval = false;
+          for (const node of record.removedNodes) {
+            if (node instanceof Element && node.matches(OWNED_NODES)) continue;
+            if (node instanceof Element && (node.matches('img,.zd-image-source') || node.querySelector('img,.zd-image-source'))) needsImageCleanup = true;
+            relevantRemoval = true;
+          }
+          if (relevantRemoval) {
+            if (record.target instanceof Element && record.target !== document.body && record.target !== document.documentElement && record.target.closest(ITEM + ',' + CONTENT + ',' + PAID_COMMENT_SCOPE)) queue(record.target);
+            if (active && !active.img.isConnected) closePreview();
+          }
         }
         if (record.target instanceof Element && record.target.matches('figcaption')) queue(record.target.closest('figure'));
       }
     }
   });
-  observer.observe(document.body, {
-    subtree: true, childList: true, characterData: true,
-    attributes: true, attributeOldValue: true, attributeFilter: ['src', 'srcset', 'data-src', 'data-original', 'data-actualsrc', 'data-actualurl', 'data-gif', 'data-gif-url', 'data-caption','data-uncomfortable','data-zd-image-warning', 'alt', 'eeimg', 'data-tex', 'data-formula', 'data-zop','poster','data-poster','data-thumbnail','href','data-za-not-track-link','class']
-  });
+  observer.observe(document.body, observerOptions);
   document.addEventListener('loadedmetadata',event=>{
     if(event.target.matches?.('video') && event.target.closest(IMAGE_SCOPE))queue(event.target.closest(VIDEO) || event.target);
   },true);
@@ -1454,6 +1579,6 @@
     const description=captionFor(image,boundary),caption=description.text,warning=imageWarning(image);
     return {caption,captionNode:description.caption||null,warning,displayText:(warning?WARNING_PREFIX:'')+caption};
   }};
-  window.addEventListener('popstate', () => { closePreview(); queue(document.body); });
+  window.addEventListener('popstate', () => { closePreview(); chromeDirty = true; queue(document.body); });
   queue(document.body);
 })();

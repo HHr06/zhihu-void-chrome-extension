@@ -209,6 +209,8 @@
     const declarations = creationDeclarations(root);
     const pinned = node => text(node) === '作者置顶';
     for (const node of find(root, 'span, a, div')) {
+      const raw = node.textContent;
+      if (!raw || raw.length > 140 || !/创作声明|作者|答主|提问者|楼主/.test(raw)) continue;
       const value = text(node);
       if (/^创作声明(?:\s*[:：].*)?$/.test(value) && value.length <= 120) declarations?.inspect(node);
       if (value === '作者置顶' && isLeafLabel(node) && !node.closest(READING + ', ' + AUTH + ', a[href*="/people/"], .AuthorInfo-name, .ProfileHeader-name, .zd-intro-name') && node.closest(COMMENT_ROOT)) node.classList.add('zd-comment-pin-label');
@@ -274,15 +276,17 @@
     };
     const graphics = (container, positional) => {
       for (const node of find(container, 'svg, img, [role="img"], span, i')) {
+        if (node.classList.contains('zd-badge-source')) continue;
+        const graphic = node.matches('svg, img, [role="img"]');
+        if (!graphic && !node.className && !node.hasAttribute('style') && !node.firstElementChild) continue;
         if (protectedGraphic(node)) continue;
         let control = node.closest(ACTION_CONTROL);
         if (control?.matches('a[href*="/people/"], .UserLink, .AuthorInfo-name, .ProfileHeader-name, .zd-intro-name') || control?.querySelector('a[href*="/people/"], .AuthorInfo-name, .zd-intro-name')) control = null;
         if (control && !badgeIdentity(control) && !badgeIdentity(node)) continue;
-        const graphic = node.matches('svg, img, [role="img"]');
-        const descendants = [...node.querySelectorAll('svg, img, [role="img"]')];
-        const wrappedGraphic = !graphic && !metadataText(node) && descendants.length > 0 && descendants.every(child => !protectedGraphic(child));
+        const descendants = graphic ? [] : [...node.querySelectorAll('svg, img, [role="img"]')];
+        const wrappedGraphic = !graphic && descendants.length > 0 && !metadataText(node) && descendants.every(child => !protectedGraphic(child));
         let inlineImage = false;
-        if (!graphic && !text(node)) {
+        if (!graphic && !wrappedGraphic && (node.className || node.hasAttribute('style')) && !text(node)) {
           const style = getComputedStyle(node);
           inlineImage = style.backgroundImage !== 'none' || (style.maskImage && style.maskImage !== 'none') || getComputedStyle(node, '::before').backgroundImage !== 'none';
         }
@@ -294,9 +298,11 @@
       }
     };
     for (const badge of find(root, 'img, svg, [role="img"], .UserBadge, .UserLink-badge, .AuthorInfo-badge, .AuthorInfo-badgeText')) {
+      if (badge.classList.contains('zd-badge-source')) continue;
       if (explicitGraphicBadge(badge) && !protectedGraphic(badge)) { badge.classList.add('zd-badge-source'); hide(badge); }
     }
     for (const badge of find(root, '.UserLink-badge, .UserBadge, .AuthorInfo-badge, .AuthorInfo-badgeText, .Zi--Badge, [class*="Zi--Badge"], svg[class*="BadgeCheck"], svg[class*="BadgeCert"]')) {
+      if (badge.classList.contains('zd-badge-source')) continue;
       if (!protectedGraphic(badge) && !/作者置顶/.test(text(badge))) { badge.classList.add('zd-badge-source'); hide(badge); }
     }
     // Native comments can put an unlabelled crown beside a labelled member
@@ -313,6 +319,7 @@
       const head = [...floor.querySelectorAll('.zd-comment-head, .CommentItem-meta, .CommentV2-meta, .CommentItem-header, .CommentV2-header, .zd-comment-author, .UserLink, a[href*="/people/"]')].find(node => !body.contains(node) && (node.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING));
       if (!head) continue;
       for (const group of floor.querySelectorAll('div, span, p, a')) {
+        if (!group.firstElementChild || group.classList.contains('zd-badge-source')) continue;
         if (group === body || group.contains(body) || body.contains(group) || group.contains(head) || group.closest(AUTH)) continue;
         if (!(group.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING) || !(head.contains(group) || (head.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING))) continue;
         if (group.querySelector(nativeBodies + ', .RichText, .ztext, input, textarea, button, [contenteditable="true"], a[href*="/people/"]')) continue;
@@ -488,10 +495,15 @@
     return !prefix || (prefix.length <= 100 && !/[。！？!?；;]/.test(prefix) && /等\s*$/.test(prefix));
   }
 
+  const EXTRA_META_HINT = /谢邀|邀请|收录|圆桌|盐选|推荐|精选|回答|文章|好文|热榜|神回复|采纳|一看|都在看|获奖|好问|活动|入选|声明|内容包含|AI|虚构|品牌|推广|合作/;
+
   function voterSummaries(root) {
+    if (root !== document.body && !root.closest(SUMMARY_OWNER) && !root.querySelector(SUMMARY_OWNER)) return;
     const candidates = new Set(find(root, 'div, span, a, p, button'));
     if (root.parentElement) candidates.add(root.parentElement);
     for (const node of candidates) {
+      const quick = node.textContent;
+      if (!quick || quick.length > 400 || !quick.includes('赞同')) continue;
       if (!node.closest(SUMMARY_OWNER) || node.closest(UI_TEXT_EXCLUDE + ', .zd-intro, ' + VOTE_OPERATIONS)) continue;
       if (node.closest('a[href*="/people/"], .AuthorInfo-name, .UserLink, .ProfileHeader-name, .MemberPopover-name, .zd-intro-name')) continue;
       const raw = text(node);
@@ -513,6 +525,7 @@
 
   function extraMetadataRows(root) {
     const owner = SUMMARY_OWNER + ', .PinItem';
+    if (root !== document.body && !root.closest(owner) && !root.querySelector(owner)) return;
     const excluded = UI_TEXT_EXCLUDE + ', ' + COMMENT_ROOT + ', .zd-intro, ' + VOTE_OPERATIONS + ', .ContentItem-title, .Post-Title, .QuestionHeader-title, .QuestionItem-title, h1, h2, h3, h4, h5, h6';
     const kind = value => {
       const clean = value.replace(/[›〉»→>❯〉⟩⌄∨▾▼]+\s*$/, '').trim();
@@ -526,6 +539,8 @@
     const candidates = new Set(find(root, 'div, span, a, p, button'));
     if (root.parentElement) candidates.add(root.parentElement);
     for (const node of candidates) {
+      const quick = node.textContent;
+      if (!quick || quick.length > 300 || !EXTRA_META_HINT.test(quick)) continue;
       if (!node.closest(owner) || node.closest(excluded)) continue;
       if (node.closest('a[href*="/people/"], a[href*="/org/"], .AuthorInfo-name, .UserLink, .ProfileHeader-name, .MemberPopover-name, .zd-intro-name')) continue;
       if (node.matches(owner) || node.querySelector(READING + ', .AuthorInfo, .zd-intro, .ContentItem-title, .Post-Title, .ContentItem-actions, .ContentItem-time, time')) continue;
@@ -671,6 +686,8 @@
     const parent = root.closest?.(COMMENT_AREA + ', ' + COMMENT_ITEM);
     if (parent) candidates.add(parent);
     for(const heading of find(root,'h1,h2,h3,div,span,[role="heading"]')) {
+      const quick=heading.textContent;
+      if(!quick || quick.length>40 || !quick.includes('评论'))continue;
       if(!/^\d[\d,]*\s*条?评论$/.test(text(heading)) || !isLeafLabel(heading) || heading.closest(READING+', '+AUTH+', button, a, .ContentItem-actions, .zd-card-actions-row'))continue;
       for(let node=heading.parentElement,depth=0;node && depth<6 && !node.matches('body,main,.App-main,.AnswerItem,.ArticleItem');node=node.parentElement,depth++) {
         if(node.querySelector('.RichText,.ztext,.CommentItem-content,.CommentV2-content,[data-comment-id]')) {node.classList.add('zd-comments-scope');candidates.add(node);break;}
@@ -1281,6 +1298,8 @@
       if (isFollowOrMessage(value) && node.closest('.AuthorInfo, .Post-Author, .ProfileHeader, ' + POPOVER + ', ' + COMMENT_ROOT)) hide(node);
     }
     for (const node of find(root, 'span, div, a, p, strong, button')) {
+      const quick = node.textContent;
+      if (!quick || quick.length > 200 || !/赞同|谢邀|邀请|受邀|应邀|热评|圆桌|收录|盐选/.test(quick)) continue;
       if (node.closest(UI_TEXT_EXCLUDE) || !isLeafLabel(node)) continue;
       if (node.closest('a[href*="/people/"], .AuthorInfo-name, .UserLink, .ProfileHeader-name, .zd-intro-name')) continue;
       const value = text(node).replace(/[›〉»→>]\s*$/, '').trim();
@@ -1360,6 +1379,8 @@
         invitations.add(module);
       }
       for(const heading of find(scope,'div,span,strong,h2,h3,h4')) {
+        const quick=heading.textContent;
+        if(!quick||quick.length>60||!quick.includes('邀请'))continue;
         if(!invitationHeading(text(heading))||!isLeafLabel(heading)||heading.closest(moduleExclude+',.QuestionInvitation'))continue;
         let module=null;
         for(let parent=heading.parentElement,depth=0;parent&&depth<7;parent=parent.parentElement,depth++) {
@@ -1387,6 +1408,8 @@
     }
     for(const catalog of find(scope,'.Catalog'))if(!catalog.closest(exclude))catalogs.add(catalog);
     for(const leaf of find(scope,'div,span,a,strong,button')) {
+      const quick=leaf.textContent;
+      if(!quick||quick.length>24||!quick.includes('日报收录'))continue;
       if(!/^(?:知乎)?日报收录$/.test(text(leaf))||!isLeafLabel(leaf)||leaf.closest(exclude)||!leaf.closest('.AnswerItem,.AnswerCard,[data-za-detail-view-path-module="AnswerItem"]'))continue;
       let shell=chipContainer(leaf);
       const style=getComputedStyle(shell),painted=!['transparent','rgba(0, 0, 0, 0)'].includes(style.backgroundColor)||style.backgroundImage!=='none'||parseFloat(style.borderTopWidth)>0;
@@ -1417,6 +1440,7 @@
     const protectedContent = '.AnswerItem, .ArticleItem, .AnswerCard, .Post-Main, .QuestionHeader, .TopstoryItem, .SearchResult-Card, .List-item, .zd-reader-card, .Comments-container, .CommentsV2, .CommentListV2, .SearchResults, .ProfileHeader, .AppHeader, .ColumnPageHeader, .zd-annotation-shell';
     const boundary = 'body, html, main, .App-main, .QuestionPage, .Topstory-container, .Search-container, .Post-content, .Profile-main';
     const excluded = AUTH + ', .SearchBar, .zd-search-root, .zd-search-panel, .CommentEditor, .CommentEditorV2, .AnswerItem, .ArticleItem, .AnswerCard, .Post-Main, .zd-reader-card, .Comments-container, .CommentsV2, .CommentListV2';
+    if (root.closest(excluded)) return;
     const markPanel = seed => {
       if (!seed || seed.closest(excluded)) return;
       let panel = null;
@@ -1446,6 +1470,8 @@
       if (/畅所欲问|向看山提问|问问知乎直答|向\s*AI\s*提问|输入你想问的/.test(hint)) markPanel(input);
     }
     for (const leaf of find(root, 'div, span, p')) {
+      const quick = leaf.textContent;
+      if (!quick || quick.length > 60 || !quick.includes('AI')) continue;
       if (!isLeafLabel(leaf)) continue;
       if (/^内容由\s*AI\s*生成[，,]?\s*请核查重要信息[。.]?$/.test(text(leaf))) markPanel(leaf);
     }
@@ -1473,12 +1499,16 @@
     aiSearchPanels(root);
     semanticChrome(root);
     questionModules(root);
-    const auxiliaryTitle = /^(?:盐言作者平台|付费咨询|知乎知学堂|推荐关注|帮助中心|举报中心|关于知乎)$/;
-    for (const heading of find(root, 'h1, h2, h3, h4, h5, h6, [role="heading"], .Card-headerText, .Card-header, div, span, a, strong')) {
-      if (!auxiliaryTitle.test(text(heading)) || heading.closest(READING + ', .zd-reader-card, .AnswerItem, .ArticleItem, .PinItem, article')) continue;
-      const module = heading.closest('.Card, aside, footer');
-      if (!module || module.matches('.RichText, .ztext') || module.querySelector('.AnswerItem, .ArticleItem, .PinItem, .RichText, .ztext, .ProfileHeader, .NumberBoard')) continue;
-      hide(module);
+    if (!root.closest(READING + ', .zd-reader-card, .AnswerItem, .ArticleItem, .PinItem, article, ' + COMMENT_ROOT)) {
+      const auxiliaryTitle = /^(?:盐言作者平台|付费咨询|知乎知学堂|推荐关注|帮助中心|举报中心|关于知乎)$/;
+      for (const heading of find(root, 'h1, h2, h3, h4, h5, h6, [role="heading"], .Card-headerText, .Card-header, div, span, a, strong')) {
+        const quick = heading.textContent;
+        if (!quick || quick.length > 32 || !/平台|咨询|学堂|关注|中心|知乎/.test(quick)) continue;
+        if (!auxiliaryTitle.test(text(heading)) || heading.closest(READING + ', .zd-reader-card, .AnswerItem, .ArticleItem, .PinItem, article')) continue;
+        const module = heading.closest('.Card, aside, footer');
+        if (!module || module.matches('.RichText, .ztext') || module.querySelector('.AnswerItem, .ArticleItem, .PinItem, .RichText, .ztext, .ProfileHeader, .NumberBoard')) continue;
+        hide(module);
+      }
     }
     for (const node of find(root, '.AnswerItem-extraInfo, .AnswerItem-extras, .AnswerItem-invitation, .AnswerItem-invited, .AnswerItem-preContent, .RichContent-meta, .ContentItem-meta')) {
       if (!node.closest(READING) && /^(?:谢邀|受邀回答|应邀回答|感谢邀请|由.+邀请回答)/.test(text(node))) hide(node);
@@ -1495,7 +1525,10 @@
   function relatedSearchModules(root) {
     const known = '.SearchRelatedCard, .Search-relatedSearch, .Search-relevant, .RelatedSearch, .SearchRelated';
     for (const module of find(root, known)) if (!module.closest(READING)) hide(module);
+    if (!/^\/search(?:\/|$)/.test(location.pathname) && !root.closest('.Search-container, .SearchMain, .SearchResults, .SearchResult-list') && !root.querySelector('.Search-container, .SearchMain, .SearchResults, .SearchResult-list')) return;
     for (const heading of find(root, 'h2, h3, h4, div, span, strong')) {
+      const quick = heading.textContent;
+      if (!quick || quick.length > 24 || !quick.includes('相关搜索')) continue;
       if (text(heading) !== '相关搜索' || !isLeafLabel(heading) || heading.closest(READING + ', .zd-reader-card, .AnswerItem, .ArticleItem, .PinItem, article')) continue;
       if (!heading.closest('.Search-container, .SearchMain, .SearchResults, .SearchResult-list') && !/^\/search(?:\/|$)/.test(location.pathname)) continue;
       let module = null;
@@ -2920,7 +2953,20 @@
       const mutations = new MutationObserver(records => {
         if (!states.size) return;
         for (const record of records) {
-          if (record.type === 'childList') { schedule();break; }
+          if (record.type === 'childList') {
+            if (hadOpenShell) { schedule(); break; }
+            const target = record.target instanceof Element ? record.target : null;
+            if (target?.closest('.zd-annotation-shell, ' + ANNOTATION_SOURCE)) { schedule(); break; }
+            let relevant = false;
+            for (const node of [...record.addedNodes, ...record.removedNodes]) {
+              if (node instanceof Element && (node.matches('.zd-annotation-shell, .zd-annotation-toolbar, .HighlightToolbar, .highlight-wrap-checking, ' + ANNOTATION_SOURCE) || node.querySelector('.zd-annotation-shell, .zd-annotation-toolbar, .HighlightToolbar, .highlight-wrap-checking'))) {
+                relevant = true;
+                break;
+              }
+            }
+            if (relevant) { schedule(); break; }
+            continue;
+          }
           const node = record.target;
           if (!(node instanceof Element)) continue;
           if(record.attributeName==='class'&&(node.classList.contains('zd-reader-card')||String(record.oldValue||'').split(/\s+/).includes('zd-reader-card'))) {
@@ -2963,12 +3009,17 @@
     for (const node of find(root, '.zd-annotation-toolbar, .zd-annotation-shell, .zd-annotation-frame')) {
       if (containsSource(node)) node.classList.remove('zd-annotation-toolbar', 'zd-annotation-shell', 'zd-annotation-frame');
     }
+    if (root.closest(sourceSelector)) return;
     const candidates = new Set(find(root, TOOLBARS).filter(safeToolbar));
     for (const node of find(root, '[role="toolbar"], [role="tooltip"], .Popover-content, .Tooltip-content')) {
-      if (safeToolbar(node) && text(node).length <= 220 && /复制/.test(text(node)) && node.querySelectorAll('svg').length >= 2) candidates.add(node);
+      const quick = node.textContent;
+      if (quick && quick.length <= 260 && quick.includes('复制') && safeToolbar(node) && text(node).length <= 220 && /复制/.test(text(node)) && node.querySelectorAll('svg').length >= 2) candidates.add(node);
     }
     for (const button of find(root, 'button, a[role="button"], [role="button"], span, div')) {
-      if (button.children.length > 2 || containsSource(button) || !/^复制$/.test(label(button))) continue;
+      if (button.children.length > 2) continue;
+      const quick = button.textContent;
+      const hasCopy = (quick && quick.length <= 20 && quick.includes('复制')) || button.getAttribute('aria-label') === '复制' || button.getAttribute('title') === '复制';
+      if (!hasCopy || containsSource(button) || !/^复制$/.test(label(button))) continue;
       for (let node = button.parentElement, depth = 0; node && depth < 4 && !node.matches('body, main'); node = node.parentElement, depth++) {
         if (containsSource(node) || text(node).length > 180) break;
         if ((/AI\s*解释|解释这段|AI\s*解读/.test(text(node)) || /\d/.test(text(node))) && node.querySelectorAll('svg').length >= 2) {
@@ -3181,12 +3232,17 @@
   }
 
   function run(root) {
+    const inCard = root !== document.body && Boolean(root.closest('.TopstoryItem, .SearchResult-Card, .List-item, .AnswerItem, .ArticleItem, .PinItem, .zd-reader-card, ' + COMMENT_ROOT));
     commentLayouts(root);
     cleanChrome(root);
     emptyCommentFooters(root);
-    userPopovers(root);
+    if (!inCard || root.matches(POPOVER + ', .Popover-content, .zd-comment-user-popover')) {
+      userPopovers(root);
+    }
     badges(root);
-    searches(root);
+    if (!inCard && (root === document.body || root.closest('.AppHeader, .ColumnPageHeader, header[role="banner"], .SearchBar, .zd-search-root, ' + SEARCH_PANELS) || root.matches(SEARCH_PANELS + ', .Popover-content, [role="listbox"]') || root.querySelector('.SearchBar, .zd-search-root, ' + SEARCH_PANELS + ', .Popover-content, [role="listbox"]'))) {
+      searches(root);
+    }
     searchResultSurfaces(root);
     articleDetails();
     annotationToolbars(root);
@@ -3232,9 +3288,18 @@
     });
     const userPopoverRoots=[...pendingUserPopoverRoots];pendingUserPopoverRoots.clear();
     let pageChanged = false;
+    const pageStructSelector = '.ProfileHeader,.Profile-main,.Topstory-container,.QuestionPage,.QuestionHeader,.AppHeader,.ColumnPageHeader';
     for (const root of roots) {
       if (!root.isConnected) continue;
-      if (!root.matches('.Modal,.Modal-content,[role="dialog"],.CommentsV2,.Comments-container,.CommentListV2,.CommentList,.zd-comments-scope') && !root.closest(COMMENT_ROOT)) pageChanged = true;
+      if (root === document.body) {
+        pageChanged = true;
+      } else if (root.closest('.Profile-main,.ProfileHeader')) {
+        pageChanged = true;
+      } else if (!root.matches('.Modal,.Modal-content,[role="dialog"],.CommentsV2,.Comments-container,.CommentListV2,.CommentList,.zd-comments-scope,.TopstoryItem,.AnswerItem,.ArticleItem,.PinItem,.SearchResult-Card,.zd-reader-card,.Popover-content,.Tooltip-content,[role="tooltip"],[role="listbox"],.zd-search-panel,.zd-annotation-shell') &&
+        !root.closest(COMMENT_ROOT + ',.Topstory-mainColumn,.QuestionAnswers,.AnswerItem,.ArticleItem,.PinItem,.zd-reader-card,.Popover-content,.Tooltip-content') &&
+        (root.matches(pageStructSelector) || root.closest('.QuestionHeader,.AppHeader,.ColumnPageHeader') || root.querySelector(pageStructSelector))) {
+        pageChanged = true;
+      }
       run(root);
       const popover = root.closest?.(POPOVER + ', .Popover-content');
       if (popover && popover !== root) userPopovers(popover);
@@ -3259,8 +3324,11 @@
     }
   }
 
+  const OWNED_SKIP = '#zd-image-preview,.zd-card-measure-root,.zd-copy-label,[data-zd-owned="true"],.zd-owned-intro,.zd-card-summary,.zd-card-toggle,.zd-title-media-line,.zd-image-placeholder,.zd-media-line,.zd-vote-widget,.zd-vote-layer,.zd-zero-action-count,#zd-back-to-top,.zd-link-embed';
+  const isOwnedSkipNode = node => node instanceof Element && (node.dataset.zdOwned === 'true' || node.matches('.zd-card-measure-root,.zd-vote-widget,.zd-vote-layer,.zd-zero-action-count,.zd-owned-intro,.zd-card-summary,.zd-card-toggle,.zd-title-media-line,.zd-image-placeholder,.zd-media-line,.zd-image-run-end,#zd-back-to-top,#zd-image-preview,.zd-reading-fallback'));
+
   function queue(node) {
-    if (!(node instanceof Element) || node.closest('#zd-image-preview,.zd-card-measure-root')) return;
+    if (!(node instanceof Element) || node.closest(OWNED_SKIP)) return;
     pending.add(node);
     rememberUserPopoverRoot(node);
     if (!frame) frame = requestAnimationFrame(flush);
@@ -3270,12 +3338,13 @@
       userPopoverMutation(record);
       if(record.type==='characterData') {
         const element=record.target.parentElement;
-        if(element?.closest(CREATION_OWNED) || element && /^创作声明(?:\s*[:：].*)?$/.test(text(element)) && !element.closest(CREATION_EXCLUDE)){queue(element);continue;}
-        if(element?.closest('.QuestionRichText,.QuestionHeader-detail')){queue(element);continue;}
-        if(element?.closest(COMMENT_ROOT) && !element.closest('#zd-image-preview,.zd-card-measure-root,[contenteditable="true"],.Editable'))queue(element);
+        if(!element || element.closest(OWNED_SKIP)) continue;
+        if(element.closest(CREATION_OWNED) || element.textContent?.includes('创作声明') && /^创作声明(?:\s*[:：].*)?$/.test(text(element)) && !element.closest(CREATION_EXCLUDE)){queue(element);continue;}
+        if(element.closest('.QuestionRichText,.QuestionHeader-detail')){queue(element);continue;}
+        if(element.closest(COMMENT_ROOT) && !element.closest('[contenteditable="true"],.Editable'))queue(element);
         continue;
       }
-      if (!(record.target instanceof Element) || record.target.closest('#zd-image-preview,.zd-card-measure-root,.zd-copy-label')) continue;
+      if (!(record.target instanceof Element) || record.target.closest(OWNED_SKIP)) continue;
       if (record.type === 'attributes') {
         searchStateMutation(record);
         if(headerSearchMutation(record))continue;
@@ -3304,23 +3373,53 @@
           clearSearchPlaceholders(record.target);
           continue;
         }
+        if (record.attributeName === 'alt') {
+          const alt = record.target.getAttribute('alt') || '';
+          if (!record.target.matches('img') || (!/知乎直答|认证|答主|徽章|标识|盐选|会员|官方|机构|专栏/.test(alt) && !record.target.closest('.AuthorInfo-badge, .AuthorInfo-badgeText'))) continue;
+        }
+        if (record.attributeName === 'src') {
+          const src = record.target.getAttribute('src') || '';
+          if (!record.target.matches('img') || (!/badge|identity|vip|zhida/i.test(src) && !record.target.closest('.AuthorInfo-badge, .AuthorInfo-badgeText'))) continue;
+        }
+        if (record.attributeName === 'aria-expanded' && (record.target.closest('.SearchBar,.zd-search-root') || record.target.classList.contains('zd-reader-card'))) continue;
         queue(record.target);
       }
       else {
         const changed=[...record.addedNodes,...record.removedNodes];
-        if(changed.length && changed.every(node=>node instanceof Element && node.matches('.zd-card-measure-root')))continue;
-        for (const node of record.addedNodes) if (node instanceof Element) queue(node);
+        if(changed.length && changed.every(isOwnedSkipNode))continue;
+        for (const node of record.addedNodes) if (node instanceof Element && !isOwnedSkipNode(node)) queue(node);
         if ([...record.addedNodes].some(node => node.nodeType === Node.TEXT_NODE)) queue(record.target);
-        if (record.removedNodes.length && (questionHeaders.size || record.target.closest(CREATION_OWNED + ',.zd-comment-item, .zd-comment-metadata-source, .zd-search-panel'))) queue(record.target);
+        if (record.removedNodes.length) {
+          const relevantRemoval = Boolean(record.target.closest(CREATION_OWNED + ',.zd-comment-item,.zd-comment-metadata-source,.zd-search-panel,.QuestionHeader,.zd-question-header'))
+            || (questionHeaders.size > 0 && [...record.removedNodes].some(node => node instanceof Element && (node.matches('.QuestionHeader,.zd-question-header') || Boolean(node.querySelector('.QuestionHeader,.zd-question-header')))));
+          if (relevantRemoval) queue(record.target);
+        }
       }
     }
   });
   const observerOptions = {subtree:true, childList:true, characterData:true, attributes:true, attributeOldValue:true, attributeFilter:['class','style','aria-label', 'aria-hidden', 'aria-expanded', 'hidden', 'title', 'aria-controls', 'aria-owns', 'aria-describedby', 'placeholder', 'data-placeholder', 'data-tooltip', 'data-tooltip-content', 'data-tooltip-text', 'data-title', 'data-tip', 'data-testid', 'data-icon', 'alt', 'src']};
   observer.observe(document.body, observerOptions);
-  document.addEventListener('input', event => { if (event.target.matches?.('.SearchBar input, .zd-search-root input')) queue(document.body); }, {passive:true});
-  document.addEventListener('focusin', event => { if (event.target.matches?.('.SearchBar input, .zd-search-root input')) queue(document.body); }, {passive:true});
-  document.addEventListener('focusout', event => { if (event.target.matches?.('.SearchBar input, .zd-search-root input')) queue(document.body); }, {passive:true});
-  document.addEventListener('click', event => { if (event.target.matches?.('.SearchBar input, .zd-search-root input')) queue(document.body); }, {passive:true});
+  let searchFrame = 0;
+  const queueSearch = () => {
+    if (searchFrame) return;
+    searchFrame = requestAnimationFrame(() => {
+      searchFrame = 0;
+      observer.disconnect();
+      try {
+        const scope = currentSearchInput()?.closest('.AppHeader, .ColumnPageHeader, header[role="banner"]') || document.body;
+        searches(scope);
+        for (const panel of document.querySelectorAll(SEARCH_PANELS + ', .zd-search-panel, .Popover-content, [role="listbox"]')) {
+          if (!scope.contains(panel)) searches(panel);
+        }
+      } finally {
+        observer.observe(document.body, observerOptions);
+      }
+    });
+  };
+  document.addEventListener('input', event => { if (event.target.matches?.('.SearchBar input, .zd-search-root input')) queueSearch(); }, {passive:true});
+  document.addEventListener('focusin', event => { if (event.target.matches?.('.SearchBar input, .zd-search-root input')) queueSearch(); }, {passive:true});
+  document.addEventListener('focusout', event => { if (event.target.matches?.('.SearchBar input, .zd-search-root input')) queueSearch(); }, {passive:true});
+  document.addEventListener('click', event => { if (event.target.matches?.('.SearchBar input, .zd-search-root input')) queueSearch(); }, {passive:true});
   const trackCommentUserAnchor=event=>{
     const anchor=event.target.closest?.('a[href*="/people/"]');
     if(!anchor?.closest('.zd-comment-head')||anchor.closest('.zd-comment-user-view')||!peoplePath(anchor))return;
@@ -3345,5 +3444,6 @@
   profiles();
   topstoryPaths();
   questions();
-  queue(document.body);
+  for (const header of document.querySelectorAll('.AppHeader, .ColumnPageHeader')) observeHeader(header);
+  requestAnimationFrame(measureHeaders);
 })();

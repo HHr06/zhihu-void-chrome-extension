@@ -73,7 +73,9 @@ img[class*="Avatar"], img[class*="avatar"], .UserLink img, .AuthorInfo img, .Pos
 .Pc-Business-Card-PcTopFeedBanner, .Business-Card-PcRightBanner-link,
 .pc-article-answer-big-img, .pc-article-answer, .pc-article-answer-text-chain,
 .ConsultationCard, .PaidConsultationCard, .VideoAnswerPlayer-PaidConsultation,
-.KfeCollection-AnswerTopCard, .KfeCollection-PurchaseBtn,
+.KfeCollection-AnswerTopCard, .KfeCollection-AnswerTopCard-Container, .KfeCollection-AnswerTopCard-newContainer,
+.KfeCollection-PurchaseBtn, .KfeCollection-PurchaseButton, .KfeCollection-PaidAnswerFooter,
+.KfeCollection-Paywall, .KfeCollection-PaywallCard, .KfeCollection-VipCard,
 .ZhihuRights, .ZVideo-ad, .OpenInAppButton,
 [data-za-detail-view-path-module="AdItem"],
 .AuthorInfo-badge:not(.zd-comment-pin-label), .AuthorInfo-badgeText:not(.zd-comment-pin-label),
@@ -1010,8 +1012,8 @@ img[class*="Avatar"], img[class*="avatar"], .UserLink img, .AuthorInfo img, .Pos
   background: var(--zd-paper) !important;
 }
 .zd-reader-card .zd-actions-path,
-.zd-reader-card :is(.Sticky, .StickyHolder, .ContentItem-actionsWrapper, .ContentItem-actionWrapper):has(.ContentItem-actions),
-.zd-reader-card :is(div, span):has(> .ContentItem-actions) {
+.zd-reader-card .ContentItem-actionsWrapper,
+.zd-reader-card .ContentItem-actionWrapper {
   box-sizing: border-box !important;
   position: static !important;
   inset: auto !important;

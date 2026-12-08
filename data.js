@@ -7,7 +7,17 @@
   let embeddedNode;
   const kindOf = value => ({answer:'answer',article:'article',post:'article',pin:'pin',zvideo:'zvideo',question:'question'}[String(value || '').toLowerCase()] || '');
   const text = html => new DOMParser().parseFromString(String(html || ''),'text/html').body.textContent.trim();
-  const paid = item => !!(item?.paid_info || item?.paidInfo || item?.is_paid === true || item?.isPaid === true || item?.answer_type === 'paid' || item?.answerType === 'paid');
+  const PAYWALL_HTML_RE = /(?:KfeCollection-(?:PurchaseBtn|PurchaseButton|PaidAnswerFooter|AnswerTopCard|VipCard|Paywall)|本内容版权为知乎及版权方所有[，,]?\s*(?:正在受版权保护中|侵权必究)|开通(?:知识|盐选|超级|知乎)?会员[，,、\s]*(?:畅阅|解锁|阅读|查看)(?:完整|全部)内容|成为(?:知识|盐选|知乎)会员后[，,]?\s*你将解锁|(?:知识|盐选)专栏名\s*[:：]\s*《)/;
+  const paid = item => {
+    if (!item || typeof item !== 'object') return false;
+    if (item.paid_info || item.paidInfo || item.vip_info || item.vipInfo || item.km_paid_info || item.paywall) return true;
+    if (item.is_paid === true || item.isPaid === true || item.is_vip === true || item.isVip === true || item.need_pay === true || item.needPay === true || item.has_paid_content === true || item.is_paid_content === true || item.content_need_truncated === true || item.contentNeedTruncated === true) return true;
+    if (/^(?:paid|vip|member|salt)$/i.test(String(item.answer_type || item.answerType || ''))) return true;
+    if (/^(?:paid|vip|salt|knowledge)$/i.test(String(item.label_info?.type || item.labelInfo?.type || ''))) return true;
+    if ((typeof item.paid_type === 'number' && item.paid_type > 0) || (typeof item.paid_type === 'string' && item.paid_type !== '' && item.paid_type !== '0' && item.paid_type !== 'free')) return true;
+    const html = item.content || item.content_html || item.detail || '';
+    return typeof html === 'string' && html.length > 0 && PAYWALL_HTML_RE.test(html);
+  };
 
   function contentOf(item) {
     if (typeof item?.content_html === 'string') return item.content_html;
@@ -134,8 +144,11 @@
       const item=entities[ref.kind==='question'?'questions':ref.kind==='article'?'articles':ref.kind==='pin'?'pins':'answers']?.[ref.id];
       if(item && (paid(item)||isFull(item))) return normalize(item,ref,'detail-data');
     } catch { /* The visible full document is also a valid full-content source. */ }
+    if (doc.querySelector('.KfeCollection-PurchaseBtn,.KfeCollection-PurchaseButton,.KfeCollection-PaidAnswerFooter,.KfeCollection-Paywall,.KfeCollection-PaywallCard,.KfeCollection-VipCard,[class*="Paywall"],[class*="PaidAnswer"]') || PAYWALL_HTML_RE.test(doc.body?.innerHTML || '')) {
+      return {html:'',plain:'',author:{},source:'detail-page',ref,isPaid:true};
+    }
     const content=doc.querySelector(ref.kind==='question'?'.QuestionHeader-detail .RichText, .QuestionRichText .RichText, .QuestionHeader-detail .ztext':'.AnswerItem .RichText, .Post-RichText, .PinItem-remainContentRichText');
-    if(!content || content.closest('.RichContent.is-collapsed') || doc.querySelector('.KfeCollection-PurchaseBtn,.KfeCollection-PaidAnswerFooter')) throw new Error('No public full content');
+    if(!content || content.closest('.RichContent.is-collapsed')) throw new Error('No public full content');
     return {html:content.innerHTML,plain:content.textContent.trim(),author:{},source:'detail-page',ref,isPaid:false};
   }
   async function resolve(ref) {
