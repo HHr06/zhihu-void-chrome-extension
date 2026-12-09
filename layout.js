@@ -462,9 +462,9 @@
     if (!value || value.length > 90) return node;
     let candidate = node;
     for (let parent = node.parentElement, depth = 0; parent && depth < 3; parent = parent.parentElement, depth++) {
-      if (parent.matches(READING + ', .RichContent-inner, .RichContent, .zd-reader-card, .Card, .ContentItem, .AnswerItem, .ArticleItem, .PinItem, .TopstoryItem, .List-item, article, main, body, html')) break;
+      if (parent.matches(READING + ', .RichContent-inner, .RichContent, .QuestionHeader, .QuestionHeader-main, .QuestionHeader-content, .QuestionRichText, .zd-reader-card, .Card, .ContentItem, .AnswerItem, .ArticleItem, .PinItem, .TopstoryItem, .List-item, article, main, body, html')) break;
       const parentValue=text(parent);
-      const titledChip=/^(?:圆桌收录|收录于|选自盐选专栏)/.test(value) && parentValue.startsWith(value) && parentValue.length<=90;
+      const titledChip=/^(?:(?:知乎)?(?:日报|圆桌|盐选|周刊|书店|专题|合集|专栏|热榜)?收录|收录于|选自盐选专栏)/.test(value) && parentValue.startsWith(value) && parentValue.length<=90;
       if (parentValue !== value && !titledChip) break;
       const style = getComputedStyle(parent);
       const color = style.backgroundColor;
@@ -524,15 +524,19 @@
   }
 
   function extraMetadataRows(root) {
-    const owner = SUMMARY_OWNER + ', .PinItem';
+    const owner = SUMMARY_OWNER + ', .PinItem, .QuestionHeader';
     if (root !== document.body && !root.closest(owner) && !root.querySelector(owner)) return;
-    const excluded = UI_TEXT_EXCLUDE + ', ' + COMMENT_ROOT + ', .zd-intro, ' + VOTE_OPERATIONS + ', .ContentItem-title, .Post-Title, .QuestionHeader-title, .QuestionItem-title, h1, h2, h3, h4, h5, h6';
+    const baseExcluded = AUTH + ', .SearchBar, .zd-search-panel, .zd-search-history, [role="option"], [role="listbox"], ' + COMMENT_ROOT + ', .zd-intro, ' + VOTE_OPERATIONS + ', .ContentItem-title, .Post-Title, .QuestionHeader-title, .QuestionItem-title, .zd-question-title-row, .zd-question-tools, .zd-question-author, h1, h2, h3, h4, h5, h6';
+    const cardReading = READING;
+    const questionReading = '.RichText, .ztext, .QuestionRichText, .zd-question-detail-complete, [contenteditable="true"], .Editable';
+    const isExcluded = node => Boolean(node.closest(baseExcluded)) || Boolean(node.closest(node.closest('.QuestionHeader') ? questionReading : cardReading));
+    const guardedDescendants = '.RichText, .ztext, .QuestionRichText, .zd-question-detail-complete, .zd-card-body, .zd-card-summary, .AuthorInfo, .zd-intro, .ContentItem-title, .Post-Title, .QuestionHeader-title, .zd-question-title-row, .zd-question-tools, .zd-question-author, .ContentItem-actions, .QuestionHeader-actions, .QuestionHeader-footer, .ContentItem-time, time';
     const kind = value => {
       const clean = value.replace(/[›〉»→>❯〉⟩⌄∨▾▼]+\s*$/, '').trim();
       if (!clean) return null;
       if (/^(?:谢邀(?:\s*@?\s*[^。！？!?；;]{1,75})?|受邀回答|应邀回答|感谢邀请|由.{1,55}邀请回答)$/.test(clean)) return 'invitation';
-      if (/^(?:(?:知乎)?(?:日报|圆桌|盐选|周刊|书店|专题|合集|专栏)?收录|收录于\s*(?:[·・•:：]\s*)?[^。！？!?；;]{1,75}|(?:已)?被.{1,40}收录|圆桌\s*[·・•:：]\s*[^。！？!?；;]{1,75}|选自盐选专栏.*)$/.test(clean)) return 'collection';
-      if (/^(?:(?:知乎)?(?:编辑|官方|盐选)推荐|(?:知乎)?精选(?:回答|文章)?|每日精选|年度(?:精选|回答)|优质(?:回答|文章)|高赞回答|严选回答|深度好文|专业(?:回答|内容|认证回答)|权威回答|官方回答|热榜(?:回答|第\s*\d+)|登上热榜|神回复|题主推荐|被题主采纳|已采纳|答主推荐|知友推荐|多人推荐|专业人士推荐|高分回答|值得一看|大家都在看|获奖回答|征文获奖|活动精选|知乎好问|参加\s*[「《"].{1,40}[」》"]\s*活动|参与\s*[「《"].{1,40}[」》"]\s*活动|(?:已)?入选(?:知乎|「|《|").{1,50})$/.test(clean)) return 'editorial-badge';
+      if (/^(?:(?:(?:知乎)?(?:日报|圆桌|盐选|周刊|书店|专题|合集|专栏|热榜|精选|编辑|官方|活动)?收录|收录于\s*(?:[·・•:：]\s*)?[^。！？!?；;]{1,75}|(?:已)?被.{1,40}收录|圆桌\s*[·・•:：]\s*[^。！？!?；;]{1,75}|选自盐选专栏.*)(?:\s*等\s*\d+\s*项(?:收录|推荐|荣誉|标签))?|(?:等\s*)?\d+\s*项收录)$/.test(clean)) return 'collection';
+      if (/^(?:(?:知乎)?(?:编辑|官方|盐选)推荐|(?:知乎)?精选(?:回答|文章)?|每日精选|年度(?:精选|回答)|优质(?:回答|文章)|高赞回答|严选回答|深度好文|专业(?:回答|内容|认证回答)|权威回答|官方回答|热榜(?:回答|第\s*\d+)|登上热榜|神回复|题主推荐|被题主采纳|已采纳|答主推荐|知友推荐|多人推荐|专业人士推荐|高分回答|值得一看|大家都在看|获奖回答|征文获奖|活动精选|知乎好问|参加\s*[「《"].{1,40}[」》"]\s*活动|参与\s*[「《"].{1,40}[」》"]\s*活动|(?:已)?入选(?:知乎|「|《|").{1,50})(?:\s*等\s*\d+\s*项(?:收录|推荐|荣誉|标签))?$/.test(clean)) return 'editorial-badge';
       if (/^(?:创作声明(?:\s*[:：]\s*[^。！？!?；;]{0,90})?|内容声明(?:\s*[:：]\s*[^。！？!?；;]{0,90})?|版权声明(?:\s*[:：]\s*[^。！？!?；;]{0,90})?|利益相关声明(?:\s*[:：]\s*[^。！？!?；;]{0,90})?|内容包含(?:虚构创作|医疗建议|投资建议|理财建议|法律建议|剧透|AI\s*(?:生成|辅助)[^。！？!?；;]{0,30}|商业推广|推广内容|广告|演绎|改编|敏感内容)[^。！？!?；;]{0,30}|(?:本?内容|本文)?(?:由|含|包含)\s*AI\s*(?:生成|辅助创作|创作)[^。！？!?；;]{0,30}|AI\s*辅助创作|虚构创作|本内容由品牌方提供|(?:含)?商业推广|(?:含)?推广内容|品牌(?:合作|特约)|商业合作|合作内容)$/.test(clean)) return 'declaration';
       return null;
     };
@@ -541,17 +545,17 @@
     for (const node of candidates) {
       const quick = node.textContent;
       if (!quick || quick.length > 300 || !EXTRA_META_HINT.test(quick)) continue;
-      if (!node.closest(owner) || node.closest(excluded)) continue;
+      if (!node.closest(owner) || isExcluded(node)) continue;
       if (node.closest('a[href*="/people/"], a[href*="/org/"], .AuthorInfo-name, .UserLink, .ProfileHeader-name, .MemberPopover-name, .zd-intro-name')) continue;
-      if (node.matches(owner) || node.querySelector(READING + ', .AuthorInfo, .zd-intro, .ContentItem-title, .Post-Title, .ContentItem-actions, .ContentItem-time, time')) continue;
+      if (node.matches(owner + ', .QuestionHeader-detail') || node.querySelector(guardedDescendants)) continue;
       const value = metadataText(node);
       if (value.length > 120) continue;
       const category = kind(value);
       if (!category) continue;
       let row = node;
       for (let parent = node.parentElement, depth = 0; parent && depth < 5; parent = parent.parentElement, depth++) {
-        if (parent.matches(owner + ', .RichContent, .RichContent-inner, article, main, body, html') || parent.closest(excluded)) break;
-        if (parent.querySelector(READING + ', .AuthorInfo, .zd-intro, .ContentItem-title, .Post-Title, .ContentItem-actions, .ContentItem-time, time')) break;
+        if (parent.matches(owner + ', .QuestionHeader-main, .QuestionHeader-content, .QuestionHeader-detail, .RichContent, .RichContent-inner, article, main, body, html') || isExcluded(parent)) break;
+        if (parent.querySelector(guardedDescendants)) break;
         const parentValue = metadataText(parent);
         if (parentValue.length > 120 || kind(parentValue) !== category) break;
         row = parent;
@@ -1309,7 +1313,7 @@
         node.classList.add('zd-comment-hot-label');
         hide(chipContainer(node));
       }
-      if (node.closest(SUMMARY_OWNER) && value.length <= 80 && /^(?:圆桌收录|收录于|圆桌[ ·：:]|选自盐选专栏)/.test(value)) hide(chipContainer(node));
+      if (node.closest(SUMMARY_OWNER + ', .QuestionHeader') && value.length <= 80 && /^(?:(?:知乎)?(?:日报|圆桌|盐选|周刊|书店|专题|合集|专栏|热榜)?收录|收录于|圆桌[ ·：:]|选自盐选专栏)/.test(value)) hide(chipContainer(node));
     }
     for (const chip of find(root, '.QuestionHeader-topics, .Tag, .TopicLink, .AnswerItem-label, .RoundtableEntrance, .RoundtableTag, [class^="Roundtable"], [class*=" Roundtable"], a[href*="/topic/"], a[href*="/roundtable/"]')) {
       if (!chip.closest(READING + ', ' + AUTH)) hide(chip);
