@@ -2443,13 +2443,45 @@
     }
   }
 
+  const HOT_SEARCH_HEADING = /^(?:知乎热搜|大家都在搜|猜你想搜|猜你爱搜|搜索发现|搜索建议|推荐搜索|热门搜索|今日热搜|实时热搜|热点搜索|热搜推荐|热搜|热搜榜|知乎热榜|正在热搜)$/;
+  const HISTORY_HEADING = /^(?:搜索历史|历史搜索|历史记录|最近搜索)$/;
+  const HOT_HEADER_AUX = /^(?:换一换|换一批|刷新|展开|收起|更多|查看全部|查看热榜|全部热搜|[↻⟳])?$/;
+  const isHeadingLeaf = node => [...node.children].every(child => child.matches('svg, img, i, .Zi'));
+  function hasSearchSectionHeading(root) {
+    if (!root || root.closest?.(READING + ', ' + AUTH + ', .zd-user-popover, .zd-comment-user-popover')) return false;
+    for (const node of root.querySelectorAll('h2, h3, h4, span, div')) {
+      if (!isHeadingLeaf(node)) continue;
+      const value = text(node);
+      if (value.length <= 12 && (HOT_SEARCH_HEADING.test(value) || HISTORY_HEADING.test(value))) return true;
+    }
+    return false;
+  }
+  function hasHotSearchMarker(root) {
+    if (!root) return false;
+    if (root.matches?.('.zd-search-hot-section, ' + SEARCH_REMOVE) || root.querySelector('.zd-search-hot-section, ' + SEARCH_REMOVE)) return true;
+    for (const node of root.querySelectorAll('h2, h3, h4, span, div')) {
+      if (isHeadingLeaf(node) && HOT_SEARCH_HEADING.test(text(node))) return true;
+    }
+    return false;
+  }
+  function hasHistoryMarker(root) {
+    if (!root) return false;
+    if (root.matches?.(HISTORY) || root.querySelector(HISTORY)) return true;
+    for (const node of root.querySelectorAll('h2, h3, h4, span, div')) {
+      if (isHeadingLeaf(node) && HISTORY_HEADING.test(text(node))) return true;
+    }
+    return false;
+  }
+
   function markHistory(menu, input) {
     for (const node of menu.querySelectorAll('.zd-search-history')) if (!node.matches(HISTORY)) node.classList.remove('zd-search-history');
     for (const node of find(menu, '.zd-history-row')) node.classList.remove('zd-history-row');
-    for (const node of menu.querySelectorAll('.zd-history-label,.zd-history-label-self,.zd-history-delete,.zd-history-delete-slot,.zd-history-row-path')) node.classList.remove('zd-history-label','zd-history-label-self','zd-history-delete','zd-history-delete-slot','zd-history-row-path');
+    for (const node of menu.querySelectorAll('.zd-history-heading,.zd-history-label,.zd-history-label-self,.zd-history-delete,.zd-history-delete-slot,.zd-history-row-path')) {
+      node.classList.remove('zd-history-heading','zd-history-label','zd-history-label-self','zd-history-delete','zd-history-delete-slot','zd-history-row-path');
+    }
     const historyRow = row => {
       const value = text(row);
-      if (!value || value.length > 120 || /^(?:搜索历史|历史搜索|历史记录|清空|清除|删除|清空历史|删除历史|[×✕✖])$/.test(value)) return false;
+      if (!value || value.length > 120 || /^(?:搜索历史|历史搜索|历史记录|最近搜索|清空|清除|删除|清空历史|删除历史|[×✕✖])$/.test(value) || HOT_SEARCH_HEADING.test(value)) return false;
       return !/^(?:删除|移除|清空|清除)(?:此条|该条|这条|全部|历史|记录|搜索记录|历史记录|搜索历史)?$/.test(label(row));
     };
     const deletion = node => {
@@ -2470,16 +2502,18 @@
       return parts.join(' ').replace(/[\u200b-\u200d\ufeff]/g,'').replace(/\s+/g,' ').trim();
     };
     function retain(group) {
+      if (!group || group.closest('.zd-search-hot-section, ' + SEARCH_REMOVE)) return;
       group.classList.add('zd-search-history');
       for (const descendant of group.querySelectorAll('.zd-search-suggestion')) {
-        if (!descendant.matches(SEARCH_REMOVE)) descendant.classList.remove('zd-search-suggestion');
+        if (!descendant.matches(SEARCH_REMOVE) && !descendant.closest('.zd-search-hot-section, ' + SEARCH_REMOVE)) descendant.classList.remove('zd-search-suggestion');
       }
       for (let node = group; node; node = node.parentElement) {
         if (!node.matches(SEARCH_REMOVE) && !node.classList.contains('zd-search-hot-section')) node.classList.remove('zd-search-suggestion', 'zd-hidden', 'zd-layout-hidden');
         if (node === menu) break;
         if (node !== group) node.classList.add('zd-search-frame');
       }
-      const rows = find(group, 'li, [role="option"], .SearchBar-historyItem, [data-history-item], a, button, [role="button"]');
+      const rows = find(group, 'li, [role="option"], .SearchBar-historyItem, [data-history-item], a, button, [role="button"]')
+        .filter(row => !row.closest('.zd-search-hot-section, ' + SEARCH_REMOVE));
       const semantic = rows.filter(row => row.matches('li, [role="option"], .SearchBar-historyItem, [data-history-item]') && historyRow(row));
       for (const row of rows) {
         if (!historyRow(row) || row.parentElement.closest('.zd-history-row')) continue;
@@ -2490,17 +2524,35 @@
     for (const group of menu.querySelectorAll(HISTORY)) retain(group);
     if (menu.matches(HISTORY)) retain(menu);
     for (const heading of menu.querySelectorAll('h2, h3, h4, span, div')) {
-      if (heading.children.length || !/^(?:搜索历史|历史搜索|历史记录)$/.test(text(heading))) continue;
+      if (!isHeadingLeaf(heading) || heading.closest('.zd-search-hot-section, ' + SEARCH_REMOVE) || !HISTORY_HEADING.test(text(heading))) continue;
       heading.classList.add('zd-history-heading');
       let group = heading.closest('.AutoComplete-group, .SearchBar-historyGroup, section');
-      if (!group || group === menu) {
-        group = heading.parentElement;
-        if (group !== menu && group.children.length === 1 && group.parentElement !== menu) group = group.parentElement;
-      }
-      if (group && group !== menu) {
+      if (!group || group === menu || hasHotSearchMarker(group)) {
+        let headerRow = heading;
+        while (headerRow.parentElement && headerRow.parentElement !== menu) {
+          const parent = headerRow.parentElement;
+          if (hasHotSearchMarker(parent)) break;
+          const rest = text(parent).replace(text(heading), '').trim();
+          if (rest && !/^(?:清空|清除|删除|清空历史|全部删除|清空搜索历史|删除全部)?$/.test(rest)) break;
+          headerRow = parent;
+        }
+        group = headerRow.parentElement;
+        if (group && group !== menu && !hasHotSearchMarker(group)) {
+          retain(group);
+          const sibling = group.nextElementSibling;
+          if (sibling?.matches('ul, ol, .SearchBar-historyList') && !hasHotSearchMarker(sibling)) retain(sibling);
+        } else {
+          // Flat layout where history and hot-search are siblings in the same parent.
+          retain(headerRow);
+          for (let sib = headerRow.nextElementSibling; sib; sib = sib.nextElementSibling) {
+            if (hasHotSearchMarker(sib)) break;
+            retain(sib);
+          }
+        }
+      } else if (group && group !== menu) {
         retain(group);
         const sibling = group.nextElementSibling;
-        if (sibling?.matches('ul, ol, .SearchBar-historyList')) retain(sibling);
+        if (sibling?.matches('ul, ol, .SearchBar-historyList') && !hasHotSearchMarker(sibling)) retain(sibling);
       }
     }
     for (const icon of menu.querySelectorAll('svg[class*="History"], svg[class*="Clock"], use[href*="History"], [data-icon*="history" i]')) {
@@ -2516,7 +2568,7 @@
       if (!hasHeading && input.value.trim() && !control.closest(HISTORY)) continue;
       for (let row = control.parentElement, depth = 0; row && row !== menu && depth < 4; row = row.parentElement, depth++) {
         const value = keyword(row);
-        if (row.querySelector('input,h1,h2,h3,h4,.zd-history-heading') || !value || value.length > 180 || /^(?:搜索历史|历史搜索|历史记录|清空|删除)$/.test(value)) continue;
+        if (row.querySelector('input,h1,h2,h3,h4,.zd-history-heading') || !value || value.length > 180 || /^(?:搜索历史|历史搜索|历史记录|最近搜索|清空|删除)$/.test(value) || HOT_SEARCH_HEADING.test(value)) continue;
         const deletes = [...row.querySelectorAll('button,[role="button"]')].filter(deletion);
         if (deletes.length !== 1) break;
         retain(row); row.classList.add('zd-history-row'); break;
@@ -2527,7 +2579,7 @@
         if (node.children.length || node.closest('.zd-history-row,.zd-history-heading,.zd-search-hot-section,' + SEARCH_REMOVE) || !historyRow(node) || node.closest('button,[role="button"],a,svg')) continue;
         if (input.value.trim() && !node.closest(HISTORY + ',.zd-search-history')) continue;
         let row = node.matches('div') ? node : node.parentElement;
-        if (!row || row === menu || row.querySelector('.zd-history-heading') || keyword(row).length > 180 || keyword(row) !== text(node)) continue;
+        if (!row || row === menu || row.closest('.zd-search-hot-section, ' + SEARCH_REMOVE) || row.querySelector('.zd-history-heading') || keyword(row).length > 180 || keyword(row) !== text(node)) continue;
         retain(row); row.classList.add('zd-history-row');
       }
     }
@@ -2538,13 +2590,13 @@
       for (const row of menu.querySelectorAll('[role="option"], a[href*="/search"], button, li')) {
         if (row.closest('.zd-search-hot-section, ' + SEARCH_REMOVE)) continue;
         const value = text(row);
-        if (!historyRow(row) || /^(?:大家都在搜|猜你想搜|搜索发现|搜索建议|热搜|热搜榜)$/.test(value)) continue;
+        if (!historyRow(row) || HOT_SEARCH_HEADING.test(value)) continue;
         retain(row);
       }
     }
     const rows = find(menu,'.zd-history-row');
     for (const row of rows) {
-      if (row.parentElement.closest('.zd-history-row')) { row.classList.remove('zd-history-row'); continue; }
+      if (row.parentElement.closest('.zd-history-row') || row.closest('.zd-search-hot-section, ' + SEARCH_REMOVE)) { row.classList.remove('zd-history-row'); continue; }
       row.classList.remove('zd-search-frame');
       const deletes = [...row.querySelectorAll('button,[role="button"]')].filter(deletion);
       const deleteSlots = [];
@@ -2711,8 +2763,8 @@
       }
     }
     const focused = document.activeElement === input;
-    for (const node of find(root, '.Popover-content, [role="listbox"]')) {
-      if (node.closest('.SearchBar') || node.querySelector(`${HISTORY}, ${SEARCH_REMOVE}`) || (focused && node.matches('[role="listbox"]'))) menus.add(node);
+    for (const node of find(root, '.Popover-content, [role="listbox"], .zd-search-panel')) {
+      if (node.matches('.zd-search-panel') || node.closest('.SearchBar, .zd-search-root') || node.querySelector(`${HISTORY}, ${SEARCH_REMOVE}`) || (focused && node.matches('[role="listbox"]')) || hasSearchSectionHeading(node)) menus.add(node);
     }
     const outerPanel = candidate => {
       let panel = candidate;
@@ -2734,13 +2786,35 @@
         nested.classList.add('zd-search-frame'); searchDropdowns.delete(nested);
       }
       menu.classList.remove('zd-search-suggestion');
-      for (const node of menu.querySelectorAll('.zd-search-suggestion, .zd-search-hot-section')) node.classList.remove('zd-search-suggestion', 'zd-search-hot-section');
+      for (const node of menu.querySelectorAll('.zd-search-suggestion, .zd-search-hot-section, .zd-search-frame')) node.classList.remove('zd-search-suggestion', 'zd-search-hot-section', 'zd-search-frame');
       for (const node of menu.querySelectorAll(SEARCH_REMOVE)) node.classList.add('zd-search-suggestion', 'zd-search-hot-section');
       for (const heading of menu.querySelectorAll('h2, h3, h4, span, div')) {
-        if (heading.children.length || !/^(?:大家都在搜|猜你想搜|搜索发现|搜索建议|推荐搜索|热搜|热搜榜)$/.test(text(heading))) continue;
-        let group = heading.closest('section, [role="group"], .AutoComplete-group') || heading.parentElement;
-        if (group !== menu && group.children.length === 1 && group.parentElement !== menu && !/搜索历史|历史搜索|历史记录/.test(text(group.parentElement))) group = group.parentElement;
-        if (group && group !== menu && !group.querySelector(HISTORY)) group.classList.add('zd-search-hot-section', 'zd-search-suggestion');
+        if (!isHeadingLeaf(heading) || !HOT_SEARCH_HEADING.test(text(heading))) continue;
+        let group = heading.closest('section, [role="group"], .AutoComplete-group');
+        if (group && group !== menu && !hasHistoryMarker(group)) {
+          group.classList.add('zd-search-hot-section', 'zd-search-suggestion');
+          continue;
+        }
+        // Walk up through a header row (e.g. "知乎热搜" + icon / "换一换" button).
+        let headerRow = heading;
+        while (headerRow.parentElement && headerRow.parentElement !== menu) {
+          const parent = headerRow.parentElement;
+          if (hasHistoryMarker(parent)) break;
+          const rest = text(parent).replace(text(heading), '').trim();
+          if (rest && !HOT_HEADER_AUX.test(rest)) break;
+          headerRow = parent;
+        }
+        const section = headerRow.parentElement;
+        if (section && section !== menu && !hasHistoryMarker(section)) {
+          section.classList.add('zd-search-hot-section', 'zd-search-suggestion');
+        } else {
+          // Flat layout where hot-search heading and items share a parent with history.
+          headerRow.classList.add('zd-search-hot-section', 'zd-search-suggestion');
+          for (let sib = headerRow.nextElementSibling; sib; sib = sib.nextElementSibling) {
+            if (hasHistoryMarker(sib)) break;
+            sib.classList.add('zd-search-hot-section', 'zd-search-suggestion');
+          }
+        }
       }
       markHistory(menu, input);
       // Search histories stay usable. All other menu branches are predictions,
@@ -2754,7 +2828,7 @@
       }
       if (!menu.matches(HISTORY)) for (const child of menu.children) prune(child);
       for (const option of menu.querySelectorAll('[role="option"]')) {
-        if (option.closest('.zd-search-history, ' + HISTORY)) {
+        if (!option.closest('.zd-search-hot-section, ' + SEARCH_REMOVE) && option.closest('.zd-search-history, ' + HISTORY)) {
           option.classList.remove('zd-search-suggestion');
           if (!option.parentElement.closest('.zd-history-row')) option.classList.add('zd-history-row');
         } else option.classList.add('zd-search-suggestion');
@@ -3332,6 +3406,7 @@
 
   function run(root) {
     const inCard = root !== document.body && Boolean(root.closest('.TopstoryItem, .SearchResult-Card, .List-item, .AnswerItem, .ArticleItem, .PinItem, .zd-reader-card, ' + COMMENT_ROOT));
+    const inSearchPanel = root !== document.body && Boolean(root.closest(SEARCH_PANELS + ', .zd-search-panel, .Popover-content, [role="listbox"]'));
     commentLayouts(root);
     cleanChrome(root);
     emptyCommentFooters(root);
@@ -3339,7 +3414,7 @@
       userPopovers(root);
     }
     badges(root);
-    if (!inCard && (root === document.body || root.closest('.AppHeader, .ColumnPageHeader, header[role="banner"], .SearchBar, .zd-search-root, ' + SEARCH_PANELS) || root.matches(SEARCH_PANELS + ', .Popover-content, [role="listbox"]') || root.querySelector('.SearchBar, .zd-search-root, ' + SEARCH_PANELS + ', .Popover-content, [role="listbox"]'))) {
+    if (root === document.body || inSearchPanel || (!inCard && (root.closest('.AppHeader, .ColumnPageHeader, header[role="banner"], .SearchBar, .zd-search-root') || root.querySelector('.SearchBar, .zd-search-root, ' + SEARCH_PANELS + ', .Popover-content, [role="listbox"]')))) {
       searches(root);
     }
     searchResultSurfaces(root);
@@ -3367,6 +3442,11 @@
       const floor = node.closest('.zd-comment-item');
       if (floor && commentStates.get(floor)?.head?.isConnected) {
         boundaries.add(floor);
+        continue;
+      }
+      const searchPanel = node.closest(SEARCH_PANELS + ', .zd-search-panel');
+      if (searchPanel) {
+        boundaries.add(searchPanel);
         continue;
       }
       const dialog = node.closest('.Modal, .Modal-content, [role="dialog"]');
@@ -3402,7 +3482,7 @@
       run(root);
       const popover = root.closest?.(POPOVER + ', .Popover-content');
       if (popover && popover !== root) userPopovers(popover);
-      const menu = root.closest?.(SEARCH_PANELS);
+      const menu = root.closest?.(SEARCH_PANELS + ', .zd-search-panel, .Popover-content, [role="listbox"]');
       if (menu && menu !== root) searches(menu);
     }
     // Preserve these incremental candidates even when unrelated native portal
@@ -3440,6 +3520,7 @@
         if(!element || element.closest(OWNED_SKIP)) continue;
         if(element.closest(CREATION_OWNED) || element.textContent?.includes('创作声明') && /^创作声明(?:\s*[:：].*)?$/.test(text(element)) && !element.closest(CREATION_EXCLUDE)){queue(element);continue;}
         if(element.closest('.QuestionRichText,.QuestionHeader-detail,.QuestionHeader-actions,.QuestionHeader-Comment,.QuestionHeader-footer')){queue(element);continue;}
+        if(element.closest(SEARCH_PANELS + ', .zd-search-panel')){queue(element);continue;}
         if(element.closest(COMMENT_ROOT) && !element.closest('[contenteditable="true"],.Editable'))queue(element);
         continue;
       }
@@ -3516,9 +3597,10 @@
     });
   };
   document.addEventListener('input', event => { if (event.target.matches?.('.SearchBar input, .zd-search-root input')) queueSearch(); }, {passive:true});
+  document.addEventListener('keyup', event => { if (event.target.matches?.('.SearchBar input, .zd-search-root input')) queueSearch(); }, {passive:true});
   document.addEventListener('focusin', event => { if (event.target.matches?.('.SearchBar input, .zd-search-root input')) queueSearch(); }, {passive:true});
   document.addEventListener('focusout', event => { if (event.target.matches?.('.SearchBar input, .zd-search-root input')) queueSearch(); }, {passive:true});
-  document.addEventListener('click', event => { if (event.target.matches?.('.SearchBar input, .zd-search-root input')) queueSearch(); }, {passive:true});
+  document.addEventListener('click', event => { if (event.target.closest?.('.SearchBar, .zd-search-root')) queueSearch(); }, {passive:true});
   const trackCommentUserAnchor=event=>{
     const anchor=event.target.closest?.('a[href*="/people/"]');
     if(!anchor?.closest('.zd-comment-head')||anchor.closest('.zd-comment-user-view')||!peoplePath(anchor))return;
