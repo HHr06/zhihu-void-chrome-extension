@@ -3176,9 +3176,9 @@
         for(const record of records) {
           const element=record.target instanceof Element?record.target:record.target.parentElement;
           const scope=element?.closest(scopes);
-          if(!scope || element.closest('.zd-zero-action-count'))continue;
+          if(!scope || element.closest('.zd-zero-action-count,.zd-owned-action,.zd-api-action-count'))continue;
           const changed=[...record.addedNodes,...record.removedNodes];
-          if(record.type==='childList' && changed.length && changed.every(node=>node instanceof Element && node.matches('.zd-zero-action-count')))continue;
+          if(record.type==='childList' && changed.length && changed.every(node=>node instanceof Element && node.matches('.zd-zero-action-count,.zd-owned-action,.zd-api-action-count')))continue;
           state.pending.add(scope);
         }
         if(state.pending.size && !state.frame)state.frame=requestAnimationFrame(()=>{
@@ -3201,7 +3201,7 @@
       return nodes;
     };
     for(const control of controls) {
-      if(control.closest(READING+', '+AUTH+',.NumberBoard,.Profile-sideColumn,.ProfileHeader'))continue;
+      if(control.closest(READING+', '+AUTH+',.NumberBoard,.Profile-sideColumn,.ProfileHeader,.zd-owned-action'))continue;
       const commentLike=control.closest('.zd-comment-like');
       const inAnnotation=!!control.closest('.zd-annotation-toolbar,.HighlightToolbar,.zd-annotation-shell');
       let context=commentLike||control;
@@ -3229,6 +3229,7 @@
       const nativeLabel=nodes.find(node=>/^(?:(?:添加)?评论|(?:取消|已)?(?:收藏|喜欢|点赞|赞同)|赞)$/.test(normalize(node.nodeValue)));
       if(nativeLabel) {
         for(const count of owned)count.remove();
+        if(!control.dataset.zdActionHint)control.dataset.zdActionHint=normalize(nativeLabel.nodeValue);
         // Keep the exact React-owned Text node and its original parent.
         nativeLabel.nodeValue=zeroText;
       } else {
@@ -3422,8 +3423,8 @@
     }
   }
 
-  const OWNED_SKIP = '#zd-image-preview,.zd-card-measure-root,.zd-copy-label,[data-zd-owned="true"],.zd-owned-intro,.zd-card-summary,.zd-card-toggle,.zd-title-media-line,.zd-image-placeholder,.zd-media-line,.zd-vote-widget,.zd-vote-layer,.zd-zero-action-count,#zd-back-to-top,.zd-link-embed';
-  const isOwnedSkipNode = node => node instanceof Element && (node.dataset.zdOwned === 'true' || node.matches('.zd-card-measure-root,.zd-vote-widget,.zd-vote-layer,.zd-zero-action-count,.zd-owned-intro,.zd-card-summary,.zd-card-toggle,.zd-title-media-line,.zd-image-placeholder,.zd-media-line,.zd-image-run-end,#zd-back-to-top,#zd-image-preview,.zd-reading-fallback'));
+  const OWNED_SKIP = '#zd-image-preview,.zd-card-measure-root,.zd-copy-label,[data-zd-owned="true"],.zd-owned-intro,.zd-card-summary,.zd-card-toggle,.zd-title-media-line,.zd-image-placeholder,.zd-media-line,.zd-vote-widget,.zd-vote-layer,.zd-zero-action-count,.zd-owned-action,.zd-api-action-count,#zd-back-to-top,.zd-link-embed';
+  const isOwnedSkipNode = node => node instanceof Element && (node.dataset.zdOwned === 'true' || node.matches('.zd-card-measure-root,.zd-vote-widget,.zd-vote-layer,.zd-zero-action-count,.zd-owned-action,.zd-api-action-count,.zd-owned-intro,.zd-card-summary,.zd-card-toggle,.zd-title-media-line,.zd-image-placeholder,.zd-media-line,.zd-image-run-end,#zd-back-to-top,#zd-image-preview,.zd-reading-fallback'));
 
   function queue(node) {
     if (!(node instanceof Element) || node.closest(OWNED_SKIP)) return;

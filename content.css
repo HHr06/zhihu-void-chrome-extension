@@ -997,6 +997,9 @@ img[class*="Avatar"], img[class*="avatar"], .UserLink img, .AuthorInfo img, .Pos
   box-shadow: none !important;
 }
 :is(.ContentItem-actions, .zd-card-actions-row) .Button svg, :is(.ContentItem-actions, .zd-card-actions-row) .Button .Zi { margin-left: 0 !important; }
+.zd-card-actions-row .zd-owned-action { display: inline-flex !important; align-items: center !important; gap: 4px !important; border: 0 !important; background: none !important; cursor: pointer !important; }
+.zd-card-actions-row .zd-owned-action svg { display: block !important; width: 14px !important; height: 14px !important; flex: 0 0 auto !important; fill: currentColor !important; }
+.zd-card-actions-row .zd-owned-action:hover, .zd-card-actions-row .zd-owned-action.is-active { color: var(--zd-blue) !important; }
 .RichContent-actions {
   position: static !important;
   inset: auto !important;

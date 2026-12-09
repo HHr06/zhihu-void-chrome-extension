@@ -276,19 +276,116 @@
       if(button.getAttribute('aria-pressed')!==String(pressed))button.setAttribute('aria-pressed',String(pressed));
     }
   }
+  function formatCount(value) {
+    const num=Number(value);
+    if(!Number.isFinite(num) || num<0) return '';
+    if(num>=10000) return `${(num/10000).toFixed(1).replace(/\.0$/,'')} 万`;
+    return String(Math.floor(num));
+  }
+  function reactionIcon(kind) {
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+    svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('width','14');svg.setAttribute('height','14');
+    svg.setAttribute('fill','currentColor');svg.setAttribute('aria-hidden','true');
+    const path=document.createElementNS(svg.namespaceURI,'path');
+    path.setAttribute('d',kind==='favorite'
+      ?'M12 2.9c.45 0 .87.25 1.07.66l2.36 4.78 5.28.77c.98.14 1.37 1.35.66 2.04l-3.82 3.72.9 5.26c.17.98-.86 1.72-1.74 1.26L12 18.9l-4.71 2.49c-.88.46-1.91-.28-1.74-1.26l.9-5.26-3.82-3.72c-.71-.69-.32-1.9.66-2.04l5.28-.77 2.36-4.78c.2-.41.62-.66 1.07-.66Z'
+      :'M12 20.6c-.3 0-.6-.1-.85-.3C6.1 16.2 3 13.15 3 9.25 3 6.22 5.38 4 8.35 4c1.66 0 3.16.78 3.65 1.98C12.49 4.78 13.99 4 15.65 4 18.62 4 21 6.22 21 9.25c0 3.9-3.1 6.95-8.15 11.05-.25.2-.55.3-.85.3Z');
+    svg.append(path);
+    return svg;
+  }
+  function fillNativeReactionCount(control,count,stateKey) {
+    if(!Number.isFinite(count) || count<=0 || !stateKey || control.dataset.zdCountSynced===stateKey) return;
+    const walker=document.createTreeWalker(control,NodeFilter.SHOW_TEXT);
+    const nodes=[];
+    while(walker.nextNode()) if(!walker.currentNode.parentElement?.closest('svg,script,style,.zd-zero-action-count,.zd-api-action-count')) nodes.push(walker.currentNode);
+    const visible=clean(nodes.map(n=>n.nodeValue).join(' '));
+    if(/[1-9１-９万亿]/.test(visible)) { control.dataset.zdCountSynced=stateKey; return; }
+    if(visible && !/^(?:0|(?:取消|已)?(?:收藏|喜欢|点赞|赞同)|赞)$/.test(visible)) return;
+    const formatted=formatCount(count);
+    for(const zero of control.querySelectorAll('.zd-zero-action-count')) zero.remove();
+    const target=nodes.find(n=>/^(?:0|(?:取消|已)?(?:收藏|喜欢|点赞|赞同)|赞)$/.test(clean(n.nodeValue)));
+    if(target) {
+      for(const apiSpan of control.querySelectorAll('.zd-api-action-count')) apiSpan.remove();
+      target.nodeValue=formatted;
+    } else {
+      let span=control.querySelector('.zd-api-action-count');
+      if(!span){span=document.createElement('span');span.className='zd-api-action-count';span.dataset.zdOwned='true';control.append(span);}
+      span.textContent=formatted;
+    }
+    control.dataset.zdCountSynced=stateKey;
+  }
+  function syncActionReactions(state,rows,nativeByRow) {
+    if(state.ref.kind==='question') return;
+    const specs=[
+      ['favorite',state.data?.favorites,state.data?.isFavorited,'收藏'],
+      ['like',state.data?.likes,state.data?.isLiked,'喜欢'],
+    ];
+    for(const actions of rows) {
+      const nativeMap=nativeByRow.get(actions) || new Map();
+      if(state.pendingNativeAction) {
+        const pendingNative=nativeMap.get(state.pendingNativeAction);
+        if(pendingNative?.isConnected) {
+          clearTimeout(state.pendingActionTimer);
+          state.pendingNativeAction='';
+          requestAnimationFrame(()=>{if(pendingNative.isConnected)pendingNative.click();});
+        }
+      }
+      for(const [kind,count,active,title]of specs) {
+        const nativeBtn=nativeMap.get(kind);
+        const existingOwned=actions.querySelector(`:scope > .zd-owned-${kind}`);
+        if(nativeBtn) {
+          existingOwned?.remove();
+          fillNativeReactionCount(nativeBtn,count,state.ref.key);
+          continue;
+        }
+        if(!Number.isFinite(count)) {
+          existingOwned?.remove();
+          continue;
+        }
+        const formatted=formatCount(count);
+        let btn=existingOwned;
+        if(!btn) {
+          btn=document.createElement('button');
+          btn.type='button';
+          btn.className=`Button Button--plain zd-owned-action zd-owned-${kind} zd-action-${kind}`;
+          btn.dataset.zdOwned='true';
+          const textNode=document.createElement('span');
+          textNode.className='zd-owned-action-count';
+          btn.append(reactionIcon(kind),textNode);
+          btn.addEventListener('click',event=>{
+            event.preventDefault();event.stopPropagation();
+            clearTimeout(state.pendingActionTimer);
+            state.pendingNativeAction=kind;
+            state.pendingActionTimer=setTimeout(()=>{if(state.pendingNativeAction===kind)state.pendingNativeAction='';},3000);
+            hydrateNative(state);
+          });
+          actions.append(btn);
+        }
+        const countEl=btn.querySelector('.zd-owned-action-count');
+        if(countEl && countEl.textContent!==formatted) countEl.textContent=formatted;
+        const aria=`${title} ${formatted}`;
+        if(btn.getAttribute('aria-label')!==aria) btn.setAttribute('aria-label',aria);
+        btn.classList.toggle('is-active',Boolean(active));
+        if(btn.getAttribute('aria-pressed')!==String(Boolean(active))) btn.setAttribute('aria-pressed',String(Boolean(active)));
+      }
+    }
+  }
   function alignActions(state) {
-    const paths=new Set(),spacers=new Set(),ordered=new Map();
+    const paths=new Set(),spacers=new Set(),ordered=new Map(),nativeByRow=new Map();
     const orderClasses=['zd-action-comment','zd-action-favorite','zd-action-like','zd-action-more'];
     const rows=actionRows(state);
     for(const previous of state.card.querySelectorAll('.zd-card-actions-row'))if(!rows.includes(previous))previous.classList.remove('zd-card-actions-row');
     for(const actions of rows) {
       actions.classList.add('zd-card-actions-row');
-      const controls=[...actions.querySelectorAll('button,a[role="button"],[role="button"]')].filter(node=>!node.querySelector('button') && !node.closest('.zd-native-votes,.VoteButton,.zd-card-toggle,.zd-card-native-more,.Popover-content,[role="menu"]'));
+      const nativeKinds=new Map();
+      nativeByRow.set(actions,nativeKinds);
+      const controls=[...actions.querySelectorAll('button,a[role="button"],[role="button"]')].filter(node=>!node.querySelector('button') && !node.closest('.zd-native-votes,.VoteButton,.zd-card-toggle,.zd-card-native-more,.zd-owned-action,.Popover-content,[role="menu"]'));
       for(const control of controls) {
-        const value=clean([control.getAttribute('aria-label'),control.getAttribute('title'),textOf(control)].filter(Boolean).join(' '));
+        const value=clean([control.getAttribute('aria-label'),control.getAttribute('title'),control.dataset.zdActionHint,textOf(control)].filter(Boolean).join(' '));
         const icon=[...control.querySelectorAll('svg')].map(node=>node.getAttribute('class')||'').join(' ');
         const kind=/评论|ChatBubble|Zi--Comment/i.test(value+' '+icon)?'comment':/收藏|Star|Bookmark|Favorite/i.test(value+' '+icon)?'favorite':/喜欢|Heart/i.test(value+' '+icon)?'like':/举报|更多|Flag|Dots|Ellipsis|Zi--More/i.test(value+' '+icon)?'more':'';
         if(!kind)continue;
+        if(!nativeKinds.has(kind))nativeKinds.set(kind,control);
         let slot=control;
         // Order the complete native trigger group, including Popover, while
         // retaining its original children and delegated click handlers.
@@ -314,9 +411,11 @@
     for(const node of state.card.querySelectorAll('.zd-action-spacer'))if(!spacers.has(node))node.classList.remove('zd-action-spacer');
     for(const node of spacers)node.classList.add('zd-action-spacer');
     for(const node of state.card.querySelectorAll(orderClasses.map(name=>'.'+name).join(','))) {
+      if(node.classList.contains('zd-owned-action')) continue;
       for(const name of orderClasses)if(ordered.get(node)!==name)node.classList.remove(name);
     }
     for(const [node,name]of ordered)if(!node.classList.contains(name))node.classList.add(name);
+    syncActionReactions(state,rows,nativeByRow);
   }
   function alignReadingEdges(root) {
     const ignored=OVERLAY+',script,style,noscript,button,input,textarea,select,figcaption,.zd-title-media-duplicate,.zd-title-leading-source,.zd-title-native-source,.zd-title-media-line,.zd-caption-source,.zd-native-meta,.zd-hidden,.zd-layout-hidden,.zd-image-source,.zd-media-source,.zd-image-block,.zd-image-spacer,.zd-card-probe-caption,.zd-card-probe-empty-media,[hidden]';
@@ -1228,7 +1327,7 @@
     const body=nativeBody(card);if(!body)return null;
     const ref=cardIdentity(card);
     let state=states.get(card);
-    if(state && state.ref.key!==ref.key){releasePaidOuter(state);disposeReadingPolicy(state);resize.unobserve(state.outer);visible.unobserve(card);state.widget?.remove();state.hoverCard?.remove();state.intro?.remove();state.summary.remove();state.mediaSummary?.remove();state.fallback?.remove();states.delete(card);state=null;}
+    if(state && state.ref.key!==ref.key){clearTimeout(state.pendingActionTimer);releasePaidOuter(state);disposeReadingPolicy(state);resize.unobserve(state.outer);visible.unobserve(card);state.widget?.remove();state.hoverCard?.remove();state.intro?.remove();state.summary.remove();state.mediaSummary?.remove();state.fallback?.remove();for(const owned of card.querySelectorAll('.zd-owned-action,.zd-api-action-count'))owned.remove();for(const synced of card.querySelectorAll('[data-zd-count-synced]'))delete synced.dataset.zdCountSynced;states.delete(card);state=null;}
     if(!state) {
       const summary=document.createElement('div');summary.className='zd-card-summary';summary.dataset.zdOwned='true';
       const anchor=body.closest('.RichContent-inner') || body;anchor.before(summary);
@@ -1497,7 +1596,7 @@
   const dirtyCards=new Set();
   let needsFullScan=true;
   const cardObserverOptions={subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['data-zop','data-za-extra-module','aria-label','aria-pressed','href','data-zd-video-poster','data-zd-video-caption','src','srcset','data-original','data-actualsrc','data-src','data-uncomfortable','data-thumbnail','alt','content']};
-  const IGNORED_CARD_NODES='.zd-card-measure-root,.zd-vote-widget,.zd-image-placeholder,.zd-image-run-end,.zd-zero-action-count,.zd-comment-owner-badge,#zd-back-to-top,#zd-image-preview';
+  const IGNORED_CARD_NODES='.zd-card-measure-root,.zd-vote-widget,.zd-image-placeholder,.zd-image-run-end,.zd-zero-action-count,.zd-owned-action,.zd-api-action-count,.zd-comment-owner-badge,#zd-back-to-top,#zd-image-preview';
   function refresh() {
     frame=0;
     cardObserver.disconnect();
@@ -1505,9 +1604,10 @@
       let membershipChanged=false;
       for(const [card,state]of states)if(!card.isConnected || !card.matches(CARD) || card.parentElement?.closest(CARD) || card.closest(COMMENTS+',.zd-card-measure-root')) {
         membershipChanged=true;
-        releasePaidOuter(state);disposeReadingPolicy(state);state.widget?.remove();state.hoverCard?.remove();resize.unobserve(state.outer);visible.unobserve(card);states.delete(card);
+        clearTimeout(state.pendingActionTimer);releasePaidOuter(state);disposeReadingPolicy(state);state.widget?.remove();state.hoverCard?.remove();resize.unobserve(state.outer);visible.unobserve(card);states.delete(card);
         if(card.isConnected) {
           state.intro?.remove();state.summary?.remove();state.mediaSummary?.remove();state.fallback?.remove();
+          for(const owned of card.querySelectorAll('.zd-owned-action,.zd-api-action-count'))owned.remove();
           state.body?.classList.remove('zd-card-body','zd-native-body-hidden');
           card.classList.remove('zd-reader-card','zd-expanded','zd-collapsed','zd-fixed-open');
           delete card.dataset.zdLinePolicy;

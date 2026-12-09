@@ -101,6 +101,35 @@
     if(kind==='article' && !detail) detail=`https://zhuanlan.zhihu.com/p/${id}`;
     return {id,kind,question,detail,key:kind && id ? `${kind}:${id}` : ''};
   }
+  function countOf(item, keys) {
+    if (!item || typeof item !== 'object') return undefined;
+    for (const value of keys) {
+      if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return Math.floor(value);
+      if (typeof value === 'string' && /^\d+$/.test(value.trim())) return Number(value.trim());
+    }
+    return undefined;
+  }
+  function reactionFields(item) {
+    if (!item || typeof item !== 'object') return {};
+    const stats = item.reaction?.statistics || {};
+    const rel = item.reaction?.relation || item.relationship || {};
+    const favorites = countOf(item, [
+      item.favlists_count, item.favlistsCount,
+      item.favorite_count, item.favoriteCount,
+      stats.favorites, stats.favlists_count,
+    ]);
+    const likes = countOf(item, [
+      item.thanks_count, item.thanksCount,
+      item.liked_count, item.likedCount,
+      item.like_count, item.likeCount,
+      item.emoji_reaction?.like_count,
+      stats.like_count, stats.thanks_count,
+    ]);
+    const comments = countOf(item, [item.comment_count, item.commentCount, stats.comment_count]);
+    const isFavorited = Boolean(item.is_favorited ?? item.isFavorited ?? rel.is_favorited ?? rel.faved);
+    const isLiked = Boolean(item.is_thanked ?? item.isThanked ?? item.is_liked ?? item.isLiked ?? rel.is_thanked ?? rel.is_liked ?? rel.liked ?? item.emoji_reaction?.like_has_set);
+    return {favorites, likes, comments, isFavorited, isLiked};
+  }
   function normalize(item, ref, source) {
     const html=contentOf(item);
     let titleImage=null;
@@ -109,9 +138,10 @@
       const url=new URL(titleSource);
       if(/^https?:$/.test(url.protocol))titleImage={url:url.href,label:typeof item.title==='string'?item.title.trim():''};
     }catch{}
+    const reactions=reactionFields(item);
     return {html,plain:text(html),author:item.author || {},created:item.created_time || item.createdTime || item.created,
       updated:item.updated_time || item.updatedTime || item.updated,votes:item.voteup_count ?? item.voteupCount,
-      isPaid:paid(item),source,ref,titleImage};
+      ...reactions,isPaid:paid(item),source,ref,titleImage};
   }
   function isFull(item) {
     const html=contentOf(item);
@@ -121,13 +151,46 @@
     // An excerpt stored under a list-content field is never accepted as full.
     return !excerpt || text(html)!==text(excerpt) || !/(?:\.\.\.|…|阅读全文)\s*$/.test(text(html));
   }
+  const includeTier = {answer:0, article:0, pin:0, question:0};
+  function includeCandidates(kind) {
+    const base=`${kind==='question'?'detail,':kind==='pin'?'content_html,':''}content,excerpt,created_time,updated_time,voteup_count,paid_info,answer_type`;
+    if (kind==='answer') {
+      return [
+        `${base},comment_count,thanks_count,favlists_count,relationship.is_thanked,is_favorited`,
+        `${base},comment_count,thanks_count,favlists_count`,
+        `${base},comment_count,thanks_count`,
+        base,
+      ];
+    }
+    if (kind==='article') {
+      return [
+        `${base},comment_count,favlists_count,liked_count`,
+        base,
+      ];
+    }
+    if (kind==='pin') {
+      return [
+        `${base},comment_count,favlists_count,favorite_count,like_count`,
+        base,
+      ];
+    }
+    return [base];
+  }
   async function api(ref) {
     const site=ref.kind==='article' ? 'https://zhuanlan.zhihu.com' : 'https://www.zhihu.com';
     const path=ref.kind==='article' ? `/api/articles/${ref.id}` : `/api/v4/${ref.kind==='question'?'questions':ref.kind==='pin'?'pins':'answers'}/${ref.id}`;
-    const url=new URL(path,location.hostname==='localhost'||location.hostname==='127.0.0.1' ? location.origin : site);
-    url.searchParams.set('include',`${ref.kind==='question'?'detail,':ref.kind==='pin'?'content_html,':''}content,excerpt,created_time,updated_time,voteup_count,paid_info,answer_type`);
-    const response=await fetch(url,{credentials:'include',headers:{Accept:'application/json'},signal:AbortSignal.timeout(12000)});
-    if(!response.ok) throw new Error(`HTTP ${response.status}`);
+    const candidates=includeCandidates(ref.kind);
+    const start=Math.min(includeTier[ref.kind] || 0, candidates.length - 1);
+    let response=null;
+    for (let i=start; i<candidates.length; i++) {
+      const url=new URL(path,location.hostname==='localhost'||location.hostname==='127.0.0.1' ? location.origin : site);
+      url.searchParams.set('include',candidates[i]);
+      response=await fetch(url,{credentials:'include',headers:{Accept:'application/json'},signal:AbortSignal.timeout(12000)});
+      if (response.ok) { includeTier[ref.kind]=i; break; }
+      if (response.status!==400 || i===candidates.length-1) break;
+      includeTier[ref.kind]=i+1;
+    }
+    if(!response || !response.ok) throw new Error(`HTTP ${response?.status || 0}`);
     const item=await response.json();
     if(paid(item)) return normalize(item,ref,'api');
     if(!isFull(item)) throw new Error('Full content missing');
@@ -155,11 +218,21 @@
     readEmbedded();
     const item=embedded.get(ref.key);
     if(item && paid(item)) return normalize(item,ref,'embedded');
+    const backfill=result=>{
+      if (!item || !result) return result;
+      const extra=reactionFields(item);
+      if (result.favorites===undefined && extra.favorites!==undefined) result.favorites=extra.favorites;
+      if (result.likes===undefined && extra.likes!==undefined) result.likes=extra.likes;
+      if (result.comments===undefined && extra.comments!==undefined) result.comments=extra.comments;
+      if (!result.isFavorited && extra.isFavorited) result.isFavorited=true;
+      if (!result.isLiked && extra.isLiked) result.isLiked=true;
+      return result;
+    };
     // A real detail request is made for every list card; the list excerpt is
     // never used for the new two-line summary, even if named "content".
-    try {return await api(ref);} catch(error) {
+    try {return backfill(await api(ref));} catch(error) {
       if(item && isFull(item)) return normalize(item,ref,'embedded');
-      try {return await detailPage(ref);} catch {throw error;}
+      try {return backfill(await detailPage(ref));} catch {throw error;}
     }
   }
   function drain() {
