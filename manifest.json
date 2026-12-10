@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "zhihu-void",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "简化知乎各页面布局，去除所有发布入口、推广信息与会员内容。",
   "minimum_chrome_version": "105",
   "content_scripts": [
