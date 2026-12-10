@@ -1313,7 +1313,7 @@
         node.classList.add('zd-comment-hot-label');
         hide(chipContainer(node));
       }
-      if (node.closest(SUMMARY_OWNER + ', .QuestionHeader') && value.length <= 80 && /^(?:(?:知乎)?(?:日报|圆桌|盐选|周刊|书店|专题|合集|专栏|热榜)?收录|收录于|圆桌[ ·：:]|选自盐选专栏)/.test(value)) hide(chipContainer(node));
+      if (node.closest(SUMMARY_OWNER + ', .QuestionHeader') && !node.closest('.ContentItem-title, .Post-Title, .QuestionHeader-title, .QuestionItem-title, h1, h2, h3, h4, h5, h6') && value.length <= 80 && /^(?:(?:知乎)?(?:日报|圆桌|盐选|周刊|书店|专题|合集|专栏|热榜)?收录|收录于|圆桌[ ·：:]|选自盐选专栏)/.test(value)) hide(chipContainer(node));
     }
     for (const chip of find(root, '.QuestionHeader-topics, .Tag, .TopicLink, .AnswerItem-label, .RoundtableEntrance, .RoundtableTag, [class^="Roundtable"], [class*=" Roundtable"], a[href*="/topic/"], a[href*="/roundtable/"]')) {
       if (!chip.closest(READING + ', ' + AUTH)) hide(chip);
@@ -2877,6 +2877,8 @@
       let openedVersion = 0;
       let interactionVersion = 0;
       const managedSources = new Set();
+      const checkingEpochs = new WeakMap();
+      let checkingEpoch = 0;
       const setClass = (node, name, enabled) => { if (node.classList.contains(name) !== enabled) node.classList.toggle(name, enabled); };
       const setVariable = (node, name, value) => {
         const next = `${Math.round(value * 1000) / 1000}px`;
@@ -2925,7 +2927,7 @@
           while (walker.nextNode()) {
             const node = walker.currentNode;
             if (!range.intersectsNode(node)) continue;
-            if (node.parentElement?.closest('.zd-ai-keyword-decoration, svg, script, style')) continue;
+            if (node.parentElement?.closest('.zd-ai-keyword-decoration, .zd-ai-keyword-text, .zd-ai-keyword-wrapper, svg, script, style')) continue;
             const start = node === range.startContainer ? range.startOffset : 0;
             const end = node === range.endContainer ? range.endOffset : node.nodeValue.length;
             out += node.nodeValue.slice(start, end);
@@ -2942,6 +2944,14 @@
         const ownId = highlightId(current);
         if (ownId) {
           for (const node of sameScope) if (highlightId(node) === ownId) group.add(node);
+        }
+        const ownEpoch = checkingEpochs.get(current) || 0;
+        if (ownEpoch) {
+          for (const node of sameScope) {
+            const candidateId = highlightId(node);
+            if (ownId && candidateId && ownId !== candidateId) continue;
+            if (checkingEpochs.get(node) === ownEpoch) group.add(node);
+          }
         }
         for (const node of sameScope) {
           if (current.contains(node) || node.contains(current)) group.add(node);
@@ -2963,13 +2973,23 @@
         }
         return group;
       };
+      const matchActiveSource = (source, active) => {
+        if (!source) return null;
+        if (!active.length) return source;
+        if (active.includes(source)) return source;
+        const related = active.find(node => node.contains(source) || source.contains(node));
+        if (related) return related;
+        const grouped = highlightGroup(source, active);
+        const sibling = active.find(node => grouped.has(node));
+        return sibling || null;
+      };
       const currentAnchor = state => {
         const usable = node => node?.isConnected && reader(node) && !foldedNativeSource(node) && node.getClientRects().length;
         const active = [...document.querySelectorAll('.highlight-wrap-checking')].filter(usable);
         const recentSource = lastInteraction?.source;
-        const recent = usable(recentSource) &&
-          (!lastInteraction.hover || recentSource.classList.contains('highlight-wrap-checking')) &&
-          (!active.length || active.includes(recentSource)) ? recentSource : null;
+        const matchedRecent = usable(recentSource) ? matchActiveSource(recentSource, active) : null;
+        const recent = matchedRecent &&
+          (!lastInteraction.hover || matchedRecent.classList.contains('highlight-wrap-checking')) ? matchedRecent : null;
         const selection = document.getSelection();
         if (selection?.rangeCount && !selection.isCollapsed) {
           const range = selection.getRangeAt(0);
@@ -2987,9 +3007,21 @@
         if (active.length > 1) {
           const grouped = highlightGroup(active[0], active);
           if (grouped.size === active.length) return {source:active[0], sources:[...grouped]};
+          let maxEpoch = 0;
+          for (const node of active) maxEpoch = Math.max(maxEpoch, checkingEpochs.get(node) || 0);
+          if (maxEpoch > 0) {
+            const latest = active.filter(node => checkingEpochs.get(node) === maxEpoch);
+            if (latest.length) {
+              const latestGroup = highlightGroup(latest[0], active);
+              if (latest.every(node => latestGroup.has(node))) return {source:latest[0], sources:[...latestGroup]};
+            }
+          }
         }
         if (usable(state.anchor?.source) || (state.anchor?.range?.startContainer?.isConnected && reader(state.anchor.range.startContainer))) {
-          if (state.anchor?.source) return {source:state.anchor.source, sources:[...highlightGroup(state.anchor.source, active)]};
+          if (state.anchor?.source) {
+            const matched = matchActiveSource(state.anchor.source, active) || state.anchor.source;
+            return {source:matched, sources:[...highlightGroup(matched, active)]};
+          }
           return state.anchor;
         }
         // Several native checking nodes without an interaction/range are
@@ -2998,13 +3030,25 @@
         return null;
       };
       const markCurrentSource = currentSet => {
+        // Never suppress native .highlight-wrap-checking styling when no active
+        // highlight has been positively identified (e.g. while a toolbar is
+        // animating in, after clicking Comment opens the segment drawer, or
+        // when anchor resolution is ambiguous).
+        if (!currentSet.size) {
+          for (const source of managedSources) {
+            setClass(source, 'zd-annotation-current-source', false);
+            setClass(source, 'zd-annotation-managed-source', false);
+          }
+          managedSources.clear();
+          return;
+        }
         for (const source of document.querySelectorAll('.highlight-wrap-checking')) {
           if (!reader(source)) continue;
           managedSources.add(source);
           setClass(source, 'zd-annotation-managed-source', true);
         }
         for (const source of managedSources) {
-          if (!source.isConnected || !reader(source)) {
+          if (!source.isConnected || !reader(source) || !source.classList.contains('highlight-wrap-checking')) {
             setClass(source, 'zd-annotation-current-source', false);
             setClass(source, 'zd-annotation-managed-source', false);
             managedSources.delete(source);continue;
@@ -3119,7 +3163,11 @@
           setVariable(shell, '--zd-annotation-arrow-x', Math.max(8, Math.min(box.width - 8, x - left)));
         }
         markCurrentSource(currentSources);
-        if (hadOpenShell && !openShell) lastInteraction = null;
+        // Keep a fresh non-hover click/pointerdown across the brief gap while
+        // Zhihu closes an earlier highlight's toolbar before opening the next.
+        if (hadOpenShell && !openShell && (!lastInteraction || lastInteraction.hover || performance.now() - (lastInteraction.time || 0) > 600)) {
+          lastInteraction = null;
+        }
         hadOpenShell = openShell;
       };
       const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
@@ -3127,6 +3175,25 @@
       const nativeClasses = value => String(value || '').split(/\s+/).filter(name => name && !name.startsWith('zd-')).sort().join(' ');
       const nativeStyle = value => String(value || '').replace(/--zd-annotation-[\w-]+\s*:[^;]*(?:;|$)/g, '').replace(/\s+/g, ' ').trim();
       const mutations = new MutationObserver(records => {
+        const newlyChecking = [];
+        for (const record of records) {
+          if (record.type === 'attributes' && record.attributeName === 'class' && record.target instanceof Element) {
+            const has = record.target.classList.contains('highlight-wrap-checking');
+            const had = String(record.oldValue || '').split(/\s+/).includes('highlight-wrap-checking');
+            if (has && !had) newlyChecking.push(record.target);
+            else if (!has && had) checkingEpochs.delete(record.target);
+          } else if (record.type === 'childList') {
+            for (const node of record.addedNodes) {
+              if (!(node instanceof Element)) continue;
+              if (node.classList.contains('highlight-wrap-checking')) newlyChecking.push(node);
+              for (const child of node.querySelectorAll('.highlight-wrap-checking')) newlyChecking.push(child);
+            }
+          }
+        }
+        if (newlyChecking.length) {
+          const epoch = ++checkingEpoch;
+          for (const node of newlyChecking) checkingEpochs.set(node, epoch);
+        }
         if (!states.size) return;
         for (const record of records) {
           if (record.type === 'childList') {
@@ -3157,10 +3224,18 @@
       mutations.observe(document.body, {subtree:true, childList:true, attributes:true, attributeOldValue:true, attributeFilter:['class','style','hidden','aria-hidden']});
       const rememberSource = event => {
         const element = event.target instanceof Element ? event.target : event.target?.parentElement;
-        const source = element?.closest(ANNOTATION_SOURCE);
+        let source = nativeSource(element) || element?.closest(ANNOTATION_SOURCE);
         if (!source || !reader(source) || foldedNativeSource(source)) return;
-        if (event.type === 'pointerover' && event.relatedTarget instanceof Node && source.contains(event.relatedTarget)) return;
-        lastInteraction = {source, selectionVersion, hover:event.type === 'pointerover', version:++interactionVersion};
+        const checkingHost = source.closest('.highlight-wrap-checking') || source.querySelector('.highlight-wrap-checking');
+        if (checkingHost && reader(checkingHost) && !foldedNativeSource(checkingHost)) source = checkingHost;
+        const hover = event.type === 'pointerover';
+        if (hover) {
+          if (event.relatedTarget instanceof Node && source.contains(event.relatedTarget)) return;
+          // Do not let an accidental hover steal focus from an actively clicked
+          // highlight or while a toolbar is already open from a click.
+          if (lastInteraction && !lastInteraction.hover && (hadOpenShell || performance.now() - (lastInteraction.time || 0) < 600)) return;
+        }
+        lastInteraction = {source, selectionVersion, hover, version:++interactionVersion, time:performance.now()};
         schedule();
       };
       document.addEventListener('selectionchange', () => { selectionVersion++;schedule(); });

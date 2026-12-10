@@ -690,19 +690,19 @@ img[class*="Avatar"], img[class*="avatar"], .UserLink img, .AuthorInfo img, .Pos
   display: inline !important;
   margin: 0 !important;
   padding: 0 !important;
-  border: 0 !important;
   border-radius: 0 !important;
   color: inherit !important;
   font: inherit !important;
   line-height: inherit !important;
-  text-decoration: none !important;
   vertical-align: baseline !important;
   cursor: text !important;
   box-shadow: none !important;
   user-select: text !important;
 }
-:is(.RichText, .ztext, .zd-card-body, .CommentItem-content, .CommentV2-content, .zd-comment-body) :is(.zd-ai-keyword-text, .zd-ai-keyword-wrapper):not(.highlight-wrap):not(.highlight-wrap-checking) {
+:is(.RichText, .ztext, .zd-card-body, .CommentItem-content, .CommentV2-content, .zd-comment-body) :is(.zd-ai-keyword-text, .zd-ai-keyword-wrapper):not(.highlight-wrap):not(.highlight-wrap-checking):not(.has-comments):not([data-highlight-id]):not([data-annotation-id]) {
   background: transparent !important;
+  border: 0 !important;
+  text-decoration: none !important;
 }
 :is(.zd-ai-keyword-text, .zd-ai-keyword-wrapper)::before, :is(.zd-ai-keyword-text, .zd-ai-keyword-wrapper)::after { content: none !important; display: none !important; }
 .zd-ai-keyword-decoration { display: none !important; }
