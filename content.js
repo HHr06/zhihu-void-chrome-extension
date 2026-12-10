@@ -1055,7 +1055,28 @@
   const PAID_CTA_EXACT = /^(?:(?:立即|去)?开通(?:知识|盐选|超级|知乎)?会员(?:\s*[>›»]|$)|(?:最低\s*[\d.]+\s*元\/[天月年]\s*)?开通(?:知识|盐选|超级|知乎)?会员[，,、\s]*(?:畅阅|解锁|阅读|查看)(?:完整|全部)内容(?:\s*[>›»]|$)|解锁(?:剩余|完整|全部)(?:内容|全文)(?:\s*[>›»]|$)|成为(?:知识|盐选|知乎)会员后[，,]?\s*你将解锁|©\s*本内容版权为知乎及版权方所有[，,]?\s*(?:正在受版权保护中|侵权必究)|(?:知识|盐选)专栏名\s*[:：]\s*《)/;
   const PAID_LABEL_EXACT = /^(?:(?:选自\s*)?(?:盐选|知识)专栏|盐选会员|知识会员|会员专享|付费阅读|购买后阅读|盐选故事|盐选科普)$/;
   const PAID_EXTRA_MODULE = /"(?:is_paid|isPaid|has_paywall|hasPaywall|is_vip|isVip|is_salt|content_need_truncated|contentNeedTruncated|need_pay|needPay)"\s*:\s*true|"(?:answer_type|answerType)"\s*:\s*"(?:paid|vip|member|salt)"/i;
+  const PROMO_EXTRA_MODULE = /"(?:is_advert|isAdvert|is_ad|isAd|is_promotion|isPromotion)"\s*:\s*true|"(?:card_type|cardType)"\s*:\s*"(?:FeedAdvert|Advert|AdCard)"|"(?:business_type|businessType)"\s*:\s*"(?:ad|advert|commercial|zplus|promotion)"/i;
+  const PROMO_DOM_MARKERS = 'a[href*="xg.zhihu.com/plugin/"], a[href*="sugar.zhihu.com/plutus_adreaper"], a[href*="sugar.zhihu.com/glory_adreaper"], .RichText-ADLinkCard, .RichText-ADLinkCardContainer, .RichText-MCNLinkCard, .MCNLinkCard, .RichText-EduCardContainer, [data-draft-type="ad-link-card"], [data-draft-type="mcn-link-card"], [data-za-detail-view-element_name="ADLinkCard"]';
+  const PROMO_DECL_EXACT = /^(?:(?:创作声明\s*[:：]\s*)?(?:内容包含\s*)?(?:含?商业推广|含推广内容|品牌合作|品牌特约|商业合作|本内容由品牌方提供)|广告)$/;
   const PAID_HREF_HINT = /\/(?:xen\/market\/vip|vip\/|market\/paid_column|market\/pub\/|market\/remix|salt-vip|knowledge-vip)|(?:vip_purchase|paywall)/i;
+  const promoIDs = new Set();
+  const isPromoExtraModule = raw => {
+    if (!raw || typeof raw !== 'string') return false;
+    if (PROMO_EXTRA_MODULE.test(raw)) return true;
+    const m = raw.match(/"attached_info(?:_bytes)?"\s*:\s*"([^"]+)"/);
+    return Boolean(m && globalThis.__ZD_DATA__?.isPromoAttachedInfo?.(m[1]));
+  };
+  const hasPromoAncestorAttr = item => {
+    const own = item.getAttribute('data-za-extra-module');
+    if (own && isPromoExtraModule(own)) return true;
+    const outer = item.closest('.TopstoryItem, .SearchResult-Card, .List-item, .AnswerCard') || item.parentElement;
+    for (let node = item.parentElement; node && node !== document.body; node = node.parentElement) {
+      const attr = node.getAttribute?.('data-za-extra-module');
+      if (attr && isPromoExtraModule(attr)) return true;
+      if (node === outer) break;
+    }
+    return false;
+  };
   const isPaidEntity = item => {
     if (!item || typeof item !== 'object') return false;
     if (globalThis.__ZD_DATA__?.paid?.(item)) return true;
@@ -1077,9 +1098,11 @@
     try {
       const data = JSON.parse(script.textContent);
       const entities = data.initialState?.entities || data.entities || {};
+      const isPromoEntity = item => Boolean(globalThis.__ZD_DATA__?.promo?.(item));
       for (const [collection, kind] of [['answers', 'answer'], ['articles', 'article'], ['zvideos', 'zvideo']]) {
         for (const [id, item] of Object.entries(entities[collection] || {})) {
           if (isPaidEntity(item)) paidIDs.add(`${kind}:${id}`);
+          else if (isPromoEntity(item)) promoIDs.add(`${kind}:${id}`);
         }
       }
       const roots = [data.initialState?.topstory, data.initialState?.search, data.initialState?.question].filter(Boolean);
@@ -1087,7 +1110,10 @@
       while (stack.length) {
         const value = stack.pop();
         if (!value || typeof value !== 'object') continue;
-        if (value.id && ['answer', 'article', 'zvideo'].includes(value.type) && isPaidEntity(value)) paidIDs.add(`${value.type}:${value.id}`);
+        if (value.id && ['answer', 'article', 'zvideo'].includes(value.type)) {
+          if (isPaidEntity(value)) paidIDs.add(`${value.type}:${value.id}`);
+          else if (isPromoEntity(value)) promoIDs.add(`${value.type}:${value.id}`);
+        }
         for (const child of Object.values(value)) if (child && typeof child === 'object') stack.push(child);
       }
       script.dataset.zdRead = 'true';
@@ -1164,12 +1190,26 @@
     for (const item of items) {
       if (item.closest(PAID_COMMENT_SCOPE + ',' + PAID_OVERLAY + ',' + PAID_IDENTITY + ',' + PAID_READING + ',' + EMBED + ',blockquote,pre,code,' + EDITOR + ',' + AUTH)) continue;
       if (item.classList.contains('zd-paid-hidden') || item.closest('.zd-paid-hidden')) continue;
+      const isDetailPost = item.matches('.Post-Main');
       const extra = item.getAttribute('data-za-extra-module');
       if (extra && PAID_EXTRA_MODULE.test(extra)) {
         if (hidePaidItem(item, true)) anyChanged = true;
         continue;
       }
-      if (paidIDs.size) {
+      if (!isDetailPost && hasPromoAncestorAttr(item)) {
+        if (hidePaidItem(item, true)) anyChanged = true;
+        continue;
+      }
+      if (!isDetailPost) {
+        const promoNode = [...item.querySelectorAll(PROMO_DOM_MARKERS)].find(node =>
+          !node.closest(PAID_COMMENT_SCOPE + ',' + PAID_OVERLAY + ',blockquote,pre,code') &&
+          (node.closest(ITEM) === item || !node.closest(PAID_PRIMARY) || node.closest(PAID_PRIMARY) === item));
+        if (promoNode) {
+          if (hidePaidItem(item, true)) anyChanged = true;
+          continue;
+        }
+      }
+      if (paidIDs.size || promoIDs.size) {
         const raw = item.getAttribute('data-zop');
         if (raw) {
           try {
@@ -1177,7 +1217,8 @@
             const kind = String(data.type || '').toLowerCase();
             const id = typeof data.itemId === 'number' && !Number.isSafeInteger(data.itemId)
               ? raw.match(/"itemId"\s*:\s*(\d+)/)?.[1] : data.itemId;
-            if (paidIDs.has(`${kind}:${id}`)) { if (hidePaidItem(item, true)) anyChanged = true; continue; }
+            const key = `${kind}:${id}`;
+            if (paidIDs.has(key) || (!isDetailPost && promoIDs.has(key))) { if (hidePaidItem(item, true)) anyChanged = true; continue; }
           } catch { /* Unrelated tracking attributes are not content IDs. */ }
         }
         let matchedById = false;
@@ -1186,7 +1227,9 @@
           const url = new URL(link.href, location.href);
           const answer = url.pathname.match(/\/answer\/(\d+)/);
           const article = url.hostname === 'zhuanlan.zhihu.com' && url.pathname.match(/^\/p\/(\d+)/);
-          if ((answer && paidIDs.has(`answer:${answer[1]}`)) || (article && paidIDs.has(`article:${article[1]}`))) {
+          const aKey = answer ? `answer:${answer[1]}` : '';
+          const pKey = article ? `article:${article[1]}` : '';
+          if ((aKey && (paidIDs.has(aKey) || (!isDetailPost && promoIDs.has(aKey)))) || (pKey && (paidIDs.has(pKey) || (!isDetailPost && promoIDs.has(pKey))))) {
             if (hidePaidItem(item, true)) anyChanged = true;
             matchedById = true;
             break;
@@ -1194,18 +1237,20 @@
         }
         if (matchedById) continue;
         const article = location.hostname === 'zhuanlan.zhihu.com' && location.pathname.match(/^\/p\/(\d+)/);
-        if (item.matches('.Post-Main') && article && paidIDs.has(`article:${article[1]}`)) {
+        if (isDetailPost && article && paidIDs.has(`article:${article[1]}`)) {
           if (hidePaidItem(item, true)) anyChanged = true;
           continue;
         }
       }
       // Fast pre-check skips 99%+ of free cards without any inner DOM queries.
       const cardText = item.textContent || '';
-      if (!PAID_FAST_HINT.test(cardText)) continue;
+      const hasPaidHint = PAID_FAST_HINT.test(cardText);
+      const hasPromoHint = !isDetailPost && /商业推广|推广内容|品牌方提供|品牌合作|品牌特约|商业合作|广告/.test(cardText);
+      if (!hasPaidHint && !hasPromoHint) continue;
       let paidDetected = false;
       for (const el of item.querySelectorAll('a, button, [role="button"], span, div, p')) {
         if (el.closest(PAID_COMMENT_SCOPE + ',' + PAID_IDENTITY + ',' + EMBED + ',blockquote,pre,code,.ContentItem-title,.Post-Title,.QuestionHeader-title')) continue;
-        if (el.matches('a[href]') && PAID_HREF_HINT.test(el.getAttribute('href') || '')) {
+        if (hasPaidHint && el.matches('a[href]') && PAID_HREF_HINT.test(el.getAttribute('href') || '')) {
           const t = el.textContent.replace(/\s+/g, ' ').trim();
           if (t.length <= 120 && /开通|会员|畅阅|解锁|购买|专栏/.test(t)) {
             if (hidePaidItem(el)) anyChanged = true;
@@ -1216,8 +1261,13 @@
         if (el.children.length > 4) continue;
         const t = el.textContent.replace(/[\u200b-\u200d\ufeff]/g, '').replace(/\s+/g, ' ').trim();
         if (!t || t.length > 160) continue;
-        if (PAID_CTA_EXACT.test(t) || PAID_SYSTEM_COPY.test(t) || (!el.closest(PAID_READING) && PAID_LABEL_EXACT.test(t))) {
+        if (hasPaidHint && (PAID_CTA_EXACT.test(t) || PAID_SYSTEM_COPY.test(t) || (!el.closest(PAID_READING) && PAID_LABEL_EXACT.test(t)))) {
           if (hidePaidItem(el)) anyChanged = true;
+          paidDetected = true;
+          break;
+        }
+        if (hasPromoHint && !el.closest(PAID_READING + ',.ContentItem-actions,.RichContent-actions') && PROMO_DECL_EXACT.test(t)) {
+          if (hidePaidItem(item, true)) anyChanged = true;
           paidDetected = true;
           break;
         }

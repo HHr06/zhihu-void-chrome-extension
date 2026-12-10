@@ -1195,7 +1195,7 @@
   }
   function setFullData(state,data,fromNative=false) {
     if(!currentState(state) || (data.ref?.key && data.ref.key!==state.ref.key)) return;
-    if(data.isPaid) {filterPaidOuter(state);state.widget?.remove();releaseInitialDataPaint(state);globalThis.__ZD_INITIAL_PAINT__?.ready?.();return;}
+    if(data.isPaid || (data.isPromo && !articleDetail(state.card))) {filterPaidOuter(state);state.widget?.remove();releaseInitialDataPaint(state);globalThis.__ZD_INITIAL_PAINT__?.ready?.();return;}
     releasePaidOuter(state);
     state.data=data;state.full=true;state.contentUnavailable=false;
     state.card.dataset.zdFullSource=data.source;

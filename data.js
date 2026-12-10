@@ -8,6 +8,81 @@
   const kindOf = value => ({answer:'answer',article:'article',post:'article',pin:'pin',zvideo:'zvideo',question:'question'}[String(value || '').toLowerCase()] || '');
   const text = html => new DOMParser().parseFromString(String(html || ''),'text/html').body.textContent.trim();
   const PAYWALL_HTML_RE = /(?:KfeCollection-(?:PurchaseBtn|PurchaseButton|PaidAnswerFooter|AnswerTopCard|VipCard|Paywall)|本内容版权为知乎及版权方所有[，,]?\s*(?:正在受版权保护中|侵权必究)|开通(?:知识|盐选|超级|知乎)?会员[，,、\s]*(?:畅阅|解锁|阅读|查看)(?:完整|全部)内容|成为(?:知识|盐选|知乎)会员后[，,]?\s*你将解锁|(?:知识|盐选)专栏名\s*[:：]\s*《)/;
+  const PROMO_HTML_RE = /(?:https?:\/\/xg\.zhihu\.com\/plugin\/|https?:\/\/sugar\.zhihu\.com\/(?:plutus|glory)_adreaper|class="[^"]*\b(?:RichText-ADLinkCard|RichText-ADLinkCardContainer|RichText-MCNLinkCard|MCNLinkCard|RichText-EduCardContainer)\b|data-draft-type="(?:ad-link-card|mcn-link-card)")/i;
+  const PROMO_PB_TOKENS = new Set(['ZPlus', 'PromotionExtra', 'CurrencyRanker', 'slotInsertRule', 'FeedAdvert', 'CommercialExtra']);
+  const promoAttachedCache = new Map();
+  function scanPbForPromo(bytes, start, end, depth) {
+    let i = start;
+    while (i < end) {
+      let tag = 0, shift = 0;
+      while (i < end) {
+        const b = bytes[i++];
+        tag |= (b & 0x7f) << shift;
+        if (!(b & 0x80)) break;
+        shift += 7;
+        if (shift > 35) return false;
+      }
+      const wire = tag & 7;
+      if (wire === 0) {
+        while (i < end && (bytes[i++] & 0x80)) {}
+      } else if (wire === 1) {
+        i += 8;
+      } else if (wire === 5) {
+        i += 4;
+      } else if (wire === 2) {
+        let len = 0, s = 0;
+        while (i < end) {
+          const b = bytes[i++];
+          len |= (b & 0x7f) << s;
+          if (!(b & 0x80)) break;
+          s += 7;
+          if (s > 28) return false;
+        }
+        const chunkEnd = i + len;
+        if (len < 0 || chunkEnd > end) return false;
+        if (len >= 5 && len <= 24) {
+          let ascii = true, str = '';
+          for (let j = i; j < chunkEnd; j++) {
+            const c = bytes[j];
+            if (c < 32 || c > 126) { ascii = false; break; }
+            str += String.fromCharCode(c);
+          }
+          if (ascii && PROMO_PB_TOKENS.has(str)) return true;
+        }
+        if (depth < 2 && len >= 6 && scanPbForPromo(bytes, i, chunkEnd, depth + 1)) return true;
+        i = chunkEnd;
+      } else {
+        return false;
+      }
+    }
+    return false;
+  }
+  function isPromoAttachedInfo(b64) {
+    if (typeof b64 !== 'string' || b64.length < 16) return false;
+    if (promoAttachedCache.has(b64)) return promoAttachedCache.get(b64);
+    let result = false;
+    try {
+      const bin = atob(b64.replace(/-/g, '+').replace(/_/g, '/'));
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      result = scanPbForPromo(bytes, 0, bytes.length, 0);
+    } catch { result = false; }
+    if (promoAttachedCache.size > 500) promoAttachedCache.clear();
+    promoAttachedCache.set(b64, result);
+    return result;
+  }
+  const promo = item => {
+    if (!item || typeof item !== 'object') return false;
+    if (item.ad_info || item.adInfo || item.adjson) return true;
+    if (item.is_advert === true || item.isAdvert === true || item.is_promotion === true || item.isPromotion === true) return true;
+    if (item.commercial_report_info?.is_report === true || item.commercialReportInfo?.isReport === true) return true;
+    if (/^(?:feed_advert|advert|ad)$/i.test(String(item.type || item.target_type || item.answer_type || item.answerType || ''))) return true;
+    if (/^(?:ad|advert|commercial|zplus|promotion)$/i.test(String(item.business_type || item.businessType || ''))) return true;
+    if (typeof item.attached_info === 'string' && isPromoAttachedInfo(item.attached_info)) return true;
+    if (typeof item.attached_info_bytes === 'string' && isPromoAttachedInfo(item.attached_info_bytes)) return true;
+    const html = item.content || item.content_html || item.detail || '';
+    return typeof html === 'string' && html.length > 0 && PROMO_HTML_RE.test(html);
+  };
   const paid = item => {
     if (!item || typeof item !== 'object') return false;
     if (item.paid_info || item.paidInfo || item.vip_info || item.vipInfo || item.km_paid_info || item.paywall) return true;
@@ -141,7 +216,7 @@
     const reactions=reactionFields(item);
     return {html,plain:text(html),author:item.author || {},created:item.created_time || item.createdTime || item.created,
       updated:item.updated_time || item.updatedTime || item.updated,votes:item.voteup_count ?? item.voteupCount,
-      ...reactions,isPaid:paid(item),source,ref,titleImage};
+      ...reactions,isPaid:paid(item),isPromo:promo(item),source,ref,titleImage};
   }
   function isFull(item) {
     const html=contentOf(item);
@@ -192,7 +267,7 @@
     }
     if(!response || !response.ok) throw new Error(`HTTP ${response?.status || 0}`);
     const item=await response.json();
-    if(paid(item)) return normalize(item,ref,'api');
+    if(paid(item) || promo(item)) return normalize(item,ref,'api');
     if(!isFull(item)) throw new Error('Full content missing');
     return normalize(item,ref,'api');
   }
@@ -205,19 +280,19 @@
     if(script) try {
       const data=JSON.parse(script.textContent),entities=data.initialState?.entities || data.entities || {};
       const item=entities[ref.kind==='question'?'questions':ref.kind==='article'?'articles':ref.kind==='pin'?'pins':'answers']?.[ref.id];
-      if(item && (paid(item)||isFull(item))) return normalize(item,ref,'detail-data');
+      if(item && (paid(item)||promo(item)||isFull(item))) return normalize(item,ref,'detail-data');
     } catch { /* The visible full document is also a valid full-content source. */ }
     if (doc.querySelector('.KfeCollection-PurchaseBtn,.KfeCollection-PurchaseButton,.KfeCollection-PaidAnswerFooter,.KfeCollection-Paywall,.KfeCollection-PaywallCard,.KfeCollection-VipCard,[class*="Paywall"],[class*="PaidAnswer"]') || PAYWALL_HTML_RE.test(doc.body?.innerHTML || '')) {
-      return {html:'',plain:'',author:{},source:'detail-page',ref,isPaid:true};
+      return {html:'',plain:'',author:{},source:'detail-page',ref,isPaid:true,isPromo:false};
     }
     const content=doc.querySelector(ref.kind==='question'?'.QuestionHeader-detail .RichText, .QuestionRichText .RichText, .QuestionHeader-detail .ztext':'.AnswerItem .RichText, .Post-RichText, .PinItem-remainContentRichText');
     if(!content || content.closest('.RichContent.is-collapsed')) throw new Error('No public full content');
-    return {html:content.innerHTML,plain:content.textContent.trim(),author:{},source:'detail-page',ref,isPaid:false};
+    return {html:content.innerHTML,plain:content.textContent.trim(),author:{},source:'detail-page',ref,isPaid:false,isPromo:PROMO_HTML_RE.test(content.innerHTML)};
   }
   async function resolve(ref) {
     readEmbedded();
     const item=embedded.get(ref.key);
-    if(item && paid(item)) return normalize(item,ref,'embedded');
+    if(item && (paid(item) || promo(item))) return normalize(item,ref,'embedded');
     const backfill=result=>{
       if (!item || !result) return result;
       const extra=reactionFields(item);
@@ -295,5 +370,5 @@
     for(const child of [...doc.body.childNodes]) result.append(document.importNode(child,true));
     return result;
   }
-  globalThis.__ZD_DATA__={identity,load,video,videoReference,fragment,text,paid};
+  globalThis.__ZD_DATA__={identity,load,video,videoReference,fragment,text,paid,promo,isPromoAttachedInfo};
 })();
